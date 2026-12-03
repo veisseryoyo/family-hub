@@ -1,0 +1,332 @@
+'use strict';
+// Family Hub: שרת קטן אחד. Node 22 + SQLite מובנה + web-push.
+const http = require('node:http');
+const https = require('node:https');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
+const { DatabaseSync } = require('node:sqlite');
+const webpush = require('web-push');
+
+const PORT = Number(process.env.PORT || 8080);
+const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);
+const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
+const HOST_NAMES = (process.env.HOST_NAMES || '').split(',').map(s => s.trim()).filter(Boolean);
+const PUBLIC_DIR = path.join(__dirname, 'public');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+
+// ---------- DB ----------
+const db = new DatabaseSync(path.join(DATA_DIR, 'family.db'));
+db.exec(`
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS members (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, color TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, title TEXT NOT NULL, date TEXT NOT NULL, time TEXT, notes TEXT, member_id INTEGER);
+CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, assignee_id INTEGER, member_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE TABLE IF NOT EXISTS shopping (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, member_id INTEGER);
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, member_id INTEGER, data TEXT NOT NULL);
+`);
+const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c', '#e67e22', '#34495e'];
+
+// ---------- VAPID (נוצר פעם אחת ונשמר ב-data, לא ב-git) ----------
+const vapidFile = path.join(DATA_DIR, 'vapid.json');
+if (!fs.existsSync(vapidFile)) fs.writeFileSync(vapidFile, JSON.stringify(webpush.generateVAPIDKeys()), { mode: 0o600 });
+const vapid = JSON.parse(fs.readFileSync(vapidFile, 'utf8'));
+webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:family@example.com', vapid.publicKey, vapid.privateKey);
+
+// ---------- HTTPS עם רשות אישורים מקומית ----------
+function ensureCerts() {
+  const dir = path.join(DATA_DIR, 'certs');
+  fs.mkdirSync(dir, { recursive: true });
+  const f = n => path.join(dir, n);
+  const sig = f('hosts.txt');
+  const want = HOST_NAMES.join(',');
+  const ssl = (...a) => execFileSync('openssl', a, { stdio: 'pipe' });
+  if (!fs.existsSync(f('ca.crt'))) {
+    ssl('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', f('ca.key'), '-out', f('ca.crt'),
+      '-days', '3650', '-subj', '/CN=Family Hub Local CA', '-addext', 'basicConstraints=critical,CA:TRUE',
+      '-addext', 'keyUsage=critical,keyCertSign,cRLSign');
+    fs.chmodSync(f('ca.key'), 0o600);
+  }
+  if (!fs.existsSync(f('server.crt')) || !fs.existsSync(sig) || fs.readFileSync(sig, 'utf8') !== want) {
+    const san = HOST_NAMES.map(h => (/^[\d.]+$/.test(h) || h.includes(':') ? 'IP:' : 'DNS:') + h).join(',');
+    fs.writeFileSync(f('san.cnf'), `[v3]\nsubjectAltName=${san}\nbasicConstraints=CA:FALSE\nkeyUsage=digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\n`);
+    ssl('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', f('server.key'), '-out', f('server.csr'), '-subj', '/CN=family-hub');
+    ssl('x509', '-req', '-in', f('server.csr'), '-CA', f('ca.crt'), '-CAkey', f('ca.key'), '-CAcreateserial',
+      '-out', f('server.crt'), '-days', '800', '-extfile', f('san.cnf'), '-extensions', 'v3');
+    fs.writeFileSync(sig, want);
+  }
+  return { key: fs.readFileSync(f('server.key')), cert: fs.readFileSync(f('server.crt')), ca: f('ca.crt') };
+}
+
+// ---------- SSE ----------
+const clients = new Set();
+function broadcast(type, payload) {
+  const msg = `event: ${type}\ndata: ${JSON.stringify(payload || {})}\n\n`;
+  for (const res of clients) res.write(msg);
+}
+
+// ---------- הגדרות ומנהל ----------
+const THEMES = ['light', 'dark', 'sunset', 'ocean', 'forest'];
+const DEFAULTS = { familyName: 'המשפחה שלנו', theme: 'light', background: '', accent: '#3498db' };
+const getSettings = () => {
+  const out = { ...DEFAULTS };
+  for (const r of db.prepare('SELECT key, value FROM settings').all()) out[r.key] = r.value;
+  return out;
+};
+const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
+const hashPin = (pin, salt) => crypto.scryptSync(pin, salt, 32).toString('hex');
+function setAdminPin(pin) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  setSetting('_adminSalt', salt); setSetting('_adminHash', hashPin(pin, salt));
+  db.prepare('DELETE FROM sessions').run(); // מתנתק מכל המכשירים
+}
+if (process.env.ADMIN_PIN && !getSettings()._adminHash) setAdminPin(process.env.ADMIN_PIN);
+const adminExists = () => !!getSettings()._adminHash;
+const SESSION_MS = 30 * 24 * 3600 * 1000;
+function isAdmin(req) {
+  const t = req.headers['x-admin-token'];
+  if (!t) return false;
+  const row = db.prepare('SELECT created_at FROM sessions WHERE token = ?').get(String(t));
+  return !!row && Date.now() - row.created_at < SESSION_MS;
+}
+const needAdmin = req => { if (!isAdmin(req)) throw fail(403, 'נדרשת הרשאת מנהל'); };
+const publicSettings = () => { const x = getSettings(); delete x._adminSalt; delete x._adminHash; return x; };
+const loginFails = new Map();
+
+// ---------- Home Assistant (אופציונלי) ----------
+const HA_URL = (process.env.HA_URL || '').replace(/\/+$/, '');
+let HA_TOKEN = process.env.HA_TOKEN || '';
+if (!HA_TOKEN && process.env.HA_TOKEN_FILE) { try { HA_TOKEN = fs.readFileSync(process.env.HA_TOKEN_FILE, 'utf8').trim(); } catch {} }
+const HA_ENTITIES = (process.env.HA_ENTITIES || '').split(',').map(x => x.trim()).filter(x => /^[a-z_]+\.[a-z0-9_]+$/.test(x));
+const HA_ON = !!(HA_URL && HA_TOKEN);
+const HA_ACTIONS = { light: 'toggle', switch: 'toggle', input_boolean: 'toggle', fan: 'toggle', cover: 'toggle', scene: 'turn_on', script: 'turn_on', button: 'press', lock: null };
+async function haFetch(p, opts = {}) {
+  const r = await fetch(HA_URL + p, { ...opts, headers: { Authorization: 'Bearer ' + HA_TOKEN, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error('HA ' + r.status);
+  return r.json();
+}
+async function haEntities() {
+  return Promise.all(HA_ENTITIES.map(async id => {
+    try {
+      const st = await haFetch('/api/states/' + id);
+      return { id, name: (st.attributes && st.attributes.friendly_name) || id, state: st.state, domain: id.split('.')[0], actionable: !!HA_ACTIONS[id.split('.')[0]] };
+    } catch { return { id, name: id, state: 'unavailable', domain: id.split('.')[0], actionable: false }; }
+  }));
+}
+
+// ---------- API ----------
+const q = {
+  members: () => db.prepare('SELECT id, name, color FROM members ORDER BY id').all(),
+  events: () => db.prepare('SELECT * FROM events ORDER BY date, COALESCE(time, \'\'), id').all(),
+  tasks: () => db.prepare('SELECT * FROM tasks ORDER BY done, id DESC').all(),
+};
+const clean = (s, max) => String(s ?? '').trim().slice(0, max);
+const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
+const isTime = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+function fail(code, msg) { return Object.assign(new Error(msg), { code }); }
+let lastDinner = 0;
+
+async function api(req, body, url) {
+  const m = req.method, p = url.pathname;
+  let r;
+  if (m === 'GET' && p === '/api/state') return { members: q.members(), events: q.events(), tasks: q.tasks(),
+    shopping: db.prepare('SELECT * FROM shopping ORDER BY done, id DESC').all(),
+    settings: publicSettings(), ha: HA_ON, adminExists: adminExists(), isAdmin: isAdmin(req) };
+  if (m === 'GET' && p === '/api/ha') {
+    if (!HA_ON) return { enabled: false };
+    return { enabled: true, entities: await haEntities() };
+  }
+  if (m === 'POST' && p === '/api/ha/trigger') {
+    if (!HA_ON) throw fail(404, 'Home Assistant לא מוגדר');
+    const id = String(body.entity_id || ''), dom = id.split('.')[0], svc = HA_ACTIONS[dom];
+    if (!HA_ENTITIES.includes(id) || !svc) throw fail(400, 'ישות לא מורשית'); // רק מה שהוגדר ב-HA_ENTITIES
+    const service = svc === 'toggle' ? ['homeassistant', 'toggle'] : [dom, svc];
+    try { await haFetch(`/api/services/${service[0]}/${service[1]}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) }); }
+    catch (e) { throw fail(502, 'Home Assistant לא הגיב'); }
+    broadcast('ha'); return { ok: true };
+  }
+  if (m === 'GET' && p === '/api/vapid') return { publicKey: vapid.publicKey };
+  if (m === 'GET' && p === '/api/health') return { ok: true };
+  if (m === 'POST' && p === '/api/members') {
+    const name = clean(body.name, 30);
+    if (!name) throw fail(400, 'חסר שם');
+    const color = COLORS[q.members().length % COLORS.length];
+    try { r = db.prepare('INSERT INTO members (name, color) VALUES (?, ?)').run(name, color); }
+    catch { throw fail(409, 'השם כבר קיים'); }
+    broadcast('change'); return { id: Number(r.lastInsertRowid) };
+  }
+  if (m === 'DELETE' && (r = p.match(/^\/api\/members\/(\d+)$/))) {
+    needAdmin(req);
+    db.prepare('DELETE FROM members WHERE id = ?').run(r[1]);
+    db.prepare('DELETE FROM subs WHERE member_id = ?').run(r[1]);
+    broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/events') {
+    const title = clean(body.title, 100), date = clean(body.date, 10), time = clean(body.time, 5);
+    if (!title || !isDate(date) || (time && !isTime(time))) throw fail(400, 'פרטי אירוע לא תקינים');
+    r = db.prepare('INSERT INTO events (title, date, time, notes, member_id) VALUES (?, ?, ?, ?, ?)')
+      .run(title, date, time || null, clean(body.notes, 300) || null, Number(body.member_id) || null);
+    broadcast('change'); return { id: Number(r.lastInsertRowid) };
+  }
+  if (m === 'DELETE' && (r = p.match(/^\/api\/events\/(\d+)$/))) {
+    db.prepare('DELETE FROM events WHERE id = ?').run(r[1]); broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/tasks') {
+    const title = clean(body.title, 120);
+    if (!title) throw fail(400, 'חסר שם משימה');
+    r = db.prepare('INSERT INTO tasks (title, assignee_id, member_id) VALUES (?, ?, ?)')
+      .run(title, Number(body.assignee_id) || null, Number(body.member_id) || null);
+    broadcast('change'); return { id: Number(r.lastInsertRowid) };
+  }
+  if (m === 'PATCH' && (r = p.match(/^\/api\/tasks\/(\d+)$/))) {
+    db.prepare('UPDATE tasks SET done = ? WHERE id = ?').run(body.done ? 1 : 0, r[1]);
+    broadcast('change'); return { ok: true };
+  }
+  if (m === 'DELETE' && (r = p.match(/^\/api\/tasks\/(\d+)$/))) {
+    db.prepare('DELETE FROM tasks WHERE id = ?').run(r[1]); broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/shopping') {
+    const title = clean(body.title, 80);
+    if (!title) throw fail(400, 'חסר פריט');
+    r = db.prepare('INSERT INTO shopping (title, member_id) VALUES (?, ?)').run(title, Number(body.member_id) || null);
+    broadcast('change'); return { id: Number(r.lastInsertRowid) };
+  }
+  if (m === 'PATCH' && (r = p.match(/^\/api\/shopping\/(\d+)$/))) {
+    db.prepare('UPDATE shopping SET done = ? WHERE id = ?').run(body.done ? 1 : 0, r[1]); broadcast('change'); return { ok: true };
+  }
+  if (m === 'DELETE' && (r = p.match(/^\/api\/shopping\/(\d+)$/))) {
+    db.prepare('DELETE FROM shopping WHERE id = ?').run(r[1]); broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/shopping/clear-done') {
+    db.prepare('DELETE FROM shopping WHERE done = 1').run(); broadcast('change'); return { ok: true };
+  }
+  // --- מנהל ---
+  if (m === 'POST' && p === '/api/admin/setup') {
+    if (adminExists()) throw fail(409, 'כבר יש מנהל');
+    const pin = clean(body.pin, 64);
+    if (pin.length < 4) throw fail(400, 'קוד קצר מדי (לפחות 4 תווים)');
+    setAdminPin(pin);
+    const token = crypto.randomBytes(24).toString('hex');
+    db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
+    broadcast('change'); return { token };
+  }
+  if (m === 'POST' && p === '/api/admin/login') {
+    const ip = req.socket.remoteAddress, f = loginFails.get(ip) || { n: 0, until: 0 };
+    if (Date.now() < f.until) throw fail(429, 'יותר מדי ניסיונות, נסו עוד דקה');
+    const st = getSettings();
+    const ok = st._adminHash && crypto.timingSafeEqual(Buffer.from(hashPin(String(body.pin || ''), st._adminSalt)), Buffer.from(st._adminHash));
+    if (!ok) { f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; } loginFails.set(ip, f); throw fail(401, 'קוד שגוי'); }
+    loginFails.delete(ip);
+    const token = crypto.randomBytes(24).toString('hex');
+    db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
+    return { token };
+  }
+  if (m === 'POST' && p === '/api/admin/logout') {
+    db.prepare('DELETE FROM sessions WHERE token = ?').run(String(req.headers['x-admin-token'] || '')); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/admin/pin') {
+    needAdmin(req);
+    const pin = clean(body.pin, 64);
+    if (pin.length < 4) throw fail(400, 'קוד קצר מדי');
+    setAdminPin(pin);
+    const token = crypto.randomBytes(24).toString('hex');
+    db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
+    return { token };
+  }
+  if (m === 'POST' && p === '/api/admin/settings') {
+    needAdmin(req);
+    if ('theme' in body) { if (!THEMES.includes(body.theme)) throw fail(400, 'ערכת נושא לא קיימת'); setSetting('theme', body.theme); }
+    if ('familyName' in body) setSetting('familyName', clean(body.familyName, 40) || DEFAULTS.familyName);
+    if ('accent' in body) { if (!/^#[0-9a-fA-F]{6}$/.test(body.accent)) throw fail(400, 'צבע לא תקין'); setSetting('accent', body.accent); }
+    if ('background' in body) {
+      const b = clean(body.background, 500);
+      // רק צבע (#rrggbb) או שני צבעים לגרדיינט "#aaa,#bbb"; ללא כתובות חיצוניות
+      if (b && !/^#[0-9a-fA-F]{6}(,#[0-9a-fA-F]{6})?$/.test(b)) throw fail(400, 'רקע לא תקין');
+      setSetting('background', b);
+    }
+    broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/subscribe') {
+    const sub = body.subscription;
+    if (!sub || typeof sub.endpoint !== 'string' || !sub.keys) throw fail(400, 'מנוי לא תקין');
+    db.prepare('INSERT OR REPLACE INTO subs (endpoint, member_id, data) VALUES (?, ?, ?)')
+      .run(sub.endpoint, Number(body.member_id) || null, JSON.stringify(sub));
+    return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/dinner') {
+    const now = Date.now();
+    if (now - lastDinner < 5000) throw fail(429, 'כבר שלחו הרגע');
+    lastDinner = now;
+    const who = db.prepare('SELECT name FROM members WHERE id = ?').get(Number(body.member_id));
+    const payload = { from: Number(body.member_id) || null, title: 'בואו לאכול! 🍽️', body: (who ? who.name + ': ' : '') + 'האוכל מוכן', at: now };
+    broadcast('dinner', payload);
+    const subs = db.prepare('SELECT endpoint, member_id, data FROM subs').all();
+    let sent = 0;
+    await Promise.all(subs.map(async s => {
+      if (s.member_id && s.member_id === Number(body.member_id)) return; // לא לשולח
+      try {
+        await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(payload), { TTL: 600, urgency: 'high' });
+        sent++;
+      } catch (e) {
+        if (e.statusCode === 404 || e.statusCode === 410) db.prepare('DELETE FROM subs WHERE endpoint = ?').run(s.endpoint);
+        else console.error('push failed', e.statusCode || e.message);
+      }
+    }));
+    return { ok: true, pushed: sent, live: clients.size };
+  }
+  throw fail(404, 'לא נמצא');
+}
+
+// ---------- HTTP ----------
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+let caPath = null;
+
+function handler(req, res) {
+  const url = new URL(req.url, 'http://x');
+  const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  if (req.method === 'GET' && url.pathname === '/api/stream') {
+    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+    res.write('retry: 3000\n\n');
+    clients.add(res);
+    const ka = setInterval(() => res.write(': ping\n\n'), 25000);
+    req.on('close', () => { clients.delete(res); clearInterval(ka); });
+    return;
+  }
+  if (url.pathname.startsWith('/api/')) {
+    let raw = '';
+    req.on('data', c => { raw += c; if (raw.length > 20000) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const body = raw ? JSON.parse(raw) : {};
+        send(200, await api(req, body, url));
+      } catch (e) {
+        if (!e.code) console.error(e);
+        send(e.code || 500, { error: e.code ? e.message : 'שגיאת שרת' });
+      }
+    });
+    return;
+  }
+  if (req.method === 'GET' && url.pathname === '/ca.crt' && caPath) {
+    res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="family-hub-ca.crt"' });
+    return fs.createReadStream(caPath).pipe(res);
+  }
+  if (req.method !== 'GET') return send(405, { error: 'method' });
+  let rel = url.pathname === '/' ? '/index.html' : url.pathname;
+  const file = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
+  if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('404'); }
+  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': file.endsWith('sw.js') ? 'no-cache' : 'no-cache' });
+  fs.createReadStream(file).pipe(res);
+}
+
+http.createServer(handler).listen(PORT, () => console.log(`HTTP  http://0.0.0.0:${PORT}`));
+if (HOST_NAMES.length) {
+  try {
+    const c = ensureCerts();
+    caPath = c.ca;
+    https.createServer({ key: c.key, cert: c.cert }, handler).listen(HTTPS_PORT, () => console.log(`HTTPS https://0.0.0.0:${HTTPS_PORT}  (CA: /ca.crt)`));
+  } catch (e) { console.error('HTTPS disabled:', e.message); }
+} else console.log('HOST_NAMES not set: HTTPS disabled (no push when app is closed)');

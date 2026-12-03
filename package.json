@@ -1,0 +1,11 @@
+{
+  "name": "family-hub",
+  "version": "0.1.0",
+  "description": "אפליקציה משפחתית קטנה: לוח שנה, משימות וכפתור ארוחת ערב",
+  "private": true,
+  "license": "MIT",
+  "type": "commonjs",
+  "engines": { "node": ">=22.5" },
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "dependencies": { "web-push": "^3.6.7" }
+}
