@@ -312,13 +312,15 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 let caPath = null;
 
+// umbrelOS shows apps inside its own window (an iframe on another origin), so framing must be allowed there.
+// Set ALLOW_FRAMING=true for that. Default: no framing at all.
+const ALLOW_FRAMING = process.env.ALLOW_FRAMING === 'true';
 const SEC_HEADERS = {
-  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors " + (ALLOW_FRAMING ? 'http: https:' : "'none'"),
   'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
+  ...(ALLOW_FRAMING ? {} : { 'X-Frame-Options': 'DENY' }),
   'Referrer-Policy': 'no-referrer',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
-  'Cross-Origin-Opener-Policy': 'same-origin',
 };
 // Simple per-client rate limit: a fixed window counter. Reads are cheap; writes are limited harder.
 const hits = new Map();
@@ -379,7 +381,7 @@ function handler(req, res) {
   fs.createReadStream(file).pipe(res);
 }
 
-http.createServer(handler).listen(PORT, () => console.log(`HTTP  http://0.0.0.0:${PORT}`));
+http.createServer(handler).listen(PORT, '0.0.0.0', () => console.log(`Family Hub listening on http://0.0.0.0:${PORT} (data: ${DATA_DIR}, framing ${ALLOW_FRAMING ? 'allowed' : 'blocked'})`));
 if (HOST_NAMES.length) {
   try {
     const c = ensureCerts();

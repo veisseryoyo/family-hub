@@ -54,7 +54,7 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   const raw = await fetch('http://127.0.0.1:18080/api/members', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{"name":"x"}' });
   assert.equal(raw.status, 415);
   const idx = await fetch('http://127.0.0.1:18080/');
-  assert.match(idx.headers.get('content-security-policy'), /default-src 'self'/); assert.equal(idx.headers.get('x-content-type-options'), 'nosniff');
+  assert.match(idx.headers.get('content-security-policy'), /default-src 'self'/); assert.equal(idx.headers.get('x-content-type-options'), 'nosniff'); assert.equal(idx.headers.get('x-frame-options'), 'DENY');
   const bad = await call('POST', '/api/subscribe', { subscription: { endpoint: 'http://127.0.0.1:1/x', keys: { p256dh: 'a', auth: 'b' } } });
   assert.equal(bad.s, 400); assert.equal(bad.j.key, 'errSub');
   const good = await call('POST', '/api/subscribe', { subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'a', auth: 'b' } }, lang: 'he' });

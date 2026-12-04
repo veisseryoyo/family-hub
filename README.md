@@ -68,6 +68,7 @@ Create the token in Home Assistant: your profile, Security, Long-lived access to
 | `HOST_NAMES` | enables the built-in HTTPS for these addresses (plain Docker only) |
 | `ADMIN_PIN` | pre-set the admin code (6+ characters) |
 | `VAPID_SUBJECT` | contact for web push, e.g. `mailto:you@example.com` |
+| `ALLOW_FRAMING` | `true` lets another site frame the app (needed by umbrelOS, off by default) |
 | `TRUST_PROXY` | `true` to trust `X-Forwarded-For` behind your own reverse proxy |
 | `HA_URL`, `HA_TOKEN`, `HA_ENTITIES` | Home Assistant, see above |
 

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.1
+- Fix: app did not load inside the umbrelOS window because framing was blocked. New `ALLOW_FRAMING=true` option (set in the Umbrel package).
+
 ## 1.1.0
 - English and Hebrew with a language switch (per device). Push notifications use each device's language.
 - umbrelOS community app store package.

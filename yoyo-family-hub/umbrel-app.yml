@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: Family Hub
-version: "1.1.0"
+version: "1.1.1"
 tagline: Shared calendar, tasks, shopping list and a "dinner is ready" button
 description: >-
   A small app for your household: a shared calendar, tasks, a shopping list and a one-tap "dinner is ready" alert that reaches every phone.
@@ -18,7 +18,7 @@ description: >-
 
   Family members pick their name without a password, so keep the Umbrel login on and do not expose the app to the internet. All data stays on your Umbrel. No accounts, no analytics.
 releaseNotes: >-
-  English and Hebrew with a language switch. Security hardening. Umbrel login is now required by default.
+  Fix: the app now loads inside the umbrelOS window (framing was blocked).
 developer: Yoyo
 website: https://github.com/veisseryoyo/family-hub
 dependencies: []
