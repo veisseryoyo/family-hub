@@ -6,7 +6,7 @@ let tab = localStorage.tab || 'home';
 let me = Number(localStorage.me) || null;
 const adminToken = () => localStorage.adminToken || '';
 
-// ---- אייקונים (SVG סטטי, בלי תלות חיצונית) ----
+// ---- Icons (static inline SVG, no external dependency) ----
 const ICONS = {
   home: '<path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/>',
   cal: '<rect x="3" y="4" width="18" height="18" rx="3"/><path d="M16 2v4M8 2v4M3 10h18"/>',
@@ -45,18 +45,18 @@ const el = (tag, props = {}, ...kids) => {
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken() }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { toast(j.error || 'שגיאה'); throw new Error(j.error); }
+  if (!r.ok) { toast(j.key ? t(j.key) : t('errGeneric')); throw new Error(j.key || 'error'); }
   return j;
 }
 function toast(t) { const n = el('div', { class: 'toast' }, t); $('#toasts').append(n); setTimeout(() => n.remove(), 2600); }
-function ask(title, text, okLabel = 'אישור', danger = false) {
+function ask(title, text, okLabel = t('ok'), danger = false) {
   return new Promise(res => {
     const sh = $('#sheet');
     const done = v => { sh.hidden = true; sh.replaceChildren(); res(v); };
     sh.hidden = false;
     sh.onclick = e => { if (e.target === sh) done(false); };
     sh.replaceChildren(el('div', { class: 'sheet' }, el('h3', {}, title), text ? el('p', {}, text) : null,
-      el('div', { class: 'row' }, el('button', { class: 'btn ghost', onclick: () => done(false) }, 'ביטול'), el('button', { class: 'btn' + (danger ? ' danger' : ''), onclick: () => done(true) }, okLabel))));
+      el('div', { class: 'row' }, el('button', { class: 'btn ghost', onclick: () => done(false) }, t('cancel')), el('button', { class: 'btn' + (danger ? ' danger' : ''), onclick: () => done(true) }, okLabel))));
   });
 }
 const memberById = id => S.members.find(m => m.id === id);
@@ -65,7 +65,9 @@ const avatar = (m, cls = '') => el('span', { class: 'avatar ' + cls, style: 'bac
 const localISO = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const empty = (ic, title, sub) => el('div', { class: 'empty' }, el('div', { class: 'circle' }, icon(ic)), el('b', {}, title), sub);
 
-const TABS = [['home', 'בית', 'home'], ['cal', 'יומן', 'cal'], ['tasks', 'משימות', 'tasks'], ['shop', 'קניות', 'cart'], ['ha', 'בית חכם', 'bulb'], ['settings', 'הגדרות', 'settings']];
+const TABS = [['home', 'tabHome', 'home'], ['cal', 'tabCal', 'cal'], ['tasks', 'tabTasks', 'tasks'], ['shop', 'tabShop', 'cart'], ['ha', 'tabHA', 'bulb'], ['settings', 'tabSettings', 'settings']];
+const fam = () => S.settings.familyName || t('ourFamily');
+const loc = () => I18N[LANG]._locale;
 
 async function load() {
   S = await (await fetch('/api/state', { headers: { 'X-Admin-Token': adminToken() } })).json();
@@ -82,21 +84,23 @@ function applyTheme() {
   let img = 'none';
   if (bg) { const c = bg.split(','); img = `linear-gradient(160deg, ${c[0]}, ${c[1] || c[0]})`; }
   r.setProperty('--bgimg', img);
-  document.title = s.familyName || 'Family Hub';
+  document.title = fam();
   document.querySelector('meta[name=theme-color]').content = s.accent || '#4f6bff';
 }
 
 function renderChrome() {
   const m = meObj(), h = new Date().getHours();
-  const greet = h < 5 ? 'לילה טוב' : h < 12 ? 'בוקר טוב' : h < 18 ? 'צהריים טובים' : 'ערב טוב';
-  const date = new Date().toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
+  const greet = t(h < 5 ? 'greetNight' : h < 12 ? 'greetMorning' : h < 18 ? 'greetNoon' : 'greetEve');
+  const date = new Date().toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' });
   $('#top').replaceChildren(
-    el('div', { class: 'hello' }, el('div', { class: 'sub' }, m ? date : (S.settings.familyName || '')), el('h1', {}, m ? `${greet}, ${m.name}` : (S.settings.familyName || 'Family Hub'))),
-    m ? el('button', { 'aria-label': 'החלפת משתמש', onclick: () => { me = null; delete localStorage.me; render(); } }, avatar(m)) : null);
+    el('div', { class: 'hello' }, el('div', { class: 'sub' }, m ? date : ''), el('h1', {}, m ? `${greet}, ${m.name}` : fam())),
+    el('button', { class: 'langbtn', 'aria-label': t('language'), title: t('language'), onclick: () => { setLang(LANGS[(LANGS.indexOf(LANG) + 1) % LANGS.length]); applyTheme(); render(); } }, LANGS.filter(l => l !== LANG).map(l => I18N[l]._short)[0]),
+    m ? el('button', { 'aria-label': t('switchUser'), onclick: () => { me = null; delete localStorage.me; render(); } }, avatar(m)) : null);
   const nav = $('#tabs');
   nav.hidden = !m;
-  nav.replaceChildren(...TABS.filter(t => t[0] !== 'ha' || S.ha).map(([k, label, ic]) =>
-    el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; localStorage.tab = k; render(); } }, icon(ic), label)));
+  nav.setAttribute('aria-label', t('navLabel'));
+  nav.replaceChildren(...TABS.filter(x => x[0] !== 'ha' || S.ha).map(([k, label, ic]) =>
+    el('button', { class: tab === k ? 'on' : '', onclick: () => { tab = k; localStorage.tab = k; render(); } }, icon(ic), t(label))));
 }
 
 function render() {
@@ -108,13 +112,13 @@ function render() {
 }
 
 function renderWho() {
-  view.append(el('div', { class: 'hero-title' }, 'מי אתם?'), el('p', { class: 'muted', style: 'margin:0 4px 16px' }, S.members.length ? 'בחרו את השם שלכם כדי להמשיך.' : 'עוד אין בני משפחה. הוסיפו את עצמכם כדי להתחיל.'));
+  view.append(el('div', { class: 'hero-title' }, t('whoAreYou')), el('p', { class: 'muted', style: 'margin:0 4px 16px' }, S.members.length ? t('pickName') : t('noMembers')));
   if (S.members.length) view.append(el('div', { class: 'who-grid' }, S.members.map(m =>
     el('button', { class: 'who', onclick: () => { me = m.id; localStorage.me = m.id; render(); registerPush(false); } }, avatar(m), m.name))));
-  view.append(el('div', { class: 'card' }, addMemberForm('הוסף והיכנס', true)));
+  view.append(el('div', { class: 'card' }, addMemberForm(t('addAndEnter'), true)));
 }
 function addMemberForm(label, enter) {
-  const inp = el('input', { placeholder: 'שם', maxLength: 30, required: true });
+  const inp = el('input', { placeholder: t('name'), maxLength: 30, required: true });
   return el('form', { class: 'addbar', onsubmit: async e => {
     e.preventDefault();
     const r = await api('POST', '/api/members', { name: inp.value });
@@ -123,143 +127,143 @@ function addMemberForm(label, enter) {
   } }, inp, el('button', { class: 'btn' }, label));
 }
 
-// ---- בית ----
+// ---- Home ----
 function renderHome() {
   const today = localISO();
   const todayEv = S.events.filter(e => e.date === today).length;
   const openTasks = S.tasks.filter(t => !t.done).length, openShop = S.shopping.filter(t => !t.done).length;
   const stat = (n, l, ic, to) => el('button', { class: 'stat', onclick: () => { tab = to; localStorage.tab = to; render(); } }, el('div', { class: 'n' }, String(n)), el('div', { class: 'l' }, icon(ic), l));
   view.append(
-    el('button', { class: 'dinner', onclick: callDinner }, el('span', { class: 'ico' }, icon('utensils')), el('span', {}, el('b', {}, 'בואו לאכול, האוכל מוכן!'), el('span', { class: 's' }, 'לחיצה אחת ושולחים לכל המשפחה'))),
+    el('button', { class: 'dinner', onclick: callDinner }, el('span', { class: 'ico' }, icon('utensils')), el('span', {}, el('b', {}, t('dinnerBtn')), el('span', { class: 's' }, t('dinnerSub')))),
     notifCard(),
-    el('div', { class: 'stats' }, stat(todayEv, 'אירועים היום', 'cal', 'cal'), stat(openTasks, 'משימות פתוחות', 'tasks', 'tasks'), stat(openShop, 'לקנות', 'cart', 'shop')),
-    el('div', { class: 'card' }, el('h2', {}, icon('cal'), 'הקרוב ביומן'), upcoming(4)),
-    el('div', { class: 'card' }, el('h2', {}, icon('tasks'), 'משימות פתוחות'), openList(S.tasks, 'tasks', 4)));
+    el('div', { class: 'stats' }, stat(todayEv, t('statToday'), 'cal', 'cal'), stat(openTasks, t('statTasks'), 'tasks', 'tasks'), stat(openShop, t('statShop'), 'cart', 'shop')),
+    el('div', { class: 'card' }, el('h2', {}, icon('cal'), t('upcoming')), upcoming(4)),
+    el('div', { class: 'card' }, el('h2', {}, icon('tasks'), t('openTasks')), openList(S.tasks, 'tasks', 4)));
 }
 async function callDinner() {
-  if (!await ask('לקרוא לכולם לאכול?', 'כל בני המשפחה יקבלו התראה "האוכל מוכן".', 'שלח לכולם')) return;
+  if (!await ask(t('dinnerAsk'), t('dinnerAskText'), t('dinnerSend'))) return;
   const r = await api('POST', '/api/dinner', { member_id: me });
-  toast(`נשלח! ${r.pushed} התראות, ${r.live} מכשירים פתוחים`);
+  toast(t('dinnerSent', r.pushed, r.live));
 }
 function notifCard() {
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && window.isSecureContext;
   if (supported && Notification.permission === 'granted') return null;
-  if (supported) return el('div', { class: 'banner' }, icon('bell'), el('div', { class: 't' }, 'קבלו "האוכל מוכן" גם כשהאפליקציה סגורה'), el('button', { class: 'btn', onclick: () => registerPush(true) }, 'הפעלה'));
-  return el('div', { class: 'banner' }, icon('bell'), el('div', { class: 't' }, 'התראות ברקע דורשות HTTPS. כרגע ההתראה תופיע רק כשהאפליקציה פתוחה.'));
+  if (supported) return el('div', { class: 'banner' }, icon('bell'), el('div', { class: 't' }, t('notifOn')), el('button', { class: 'btn', onclick: () => registerPush(true) }, t('enable')));
+  return el('div', { class: 'banner' }, icon('bell'), el('div', { class: 't' }, t('notifNeedsHttps')));
 }
 function relDay(d) {
-  const t = localISO(), tm = localISO(new Date(Date.now() + 864e5));
-  if (d === t) return 'היום'; if (d === tm) return 'מחר';
-  return new Date(d + 'T12:00:00').toLocaleDateString('he-IL', { weekday: 'long', day: 'numeric', month: 'long' });
+  const td = localISO(), tm = localISO(new Date(Date.now() + 864e5));
+  if (d === td) return t('today'); if (d === tm) return t('tomorrow');
+  return new Date(d + 'T12:00:00').toLocaleDateString(loc(), { weekday: 'long', day: 'numeric', month: 'long' });
 }
 function eventRow(e, deletable) {
   const m = memberById(e.member_id), dt = new Date(e.date + 'T12:00:00');
   return el('div', { class: 'ev' },
-    el('div', { class: 'badge' }, el('b', {}, String(dt.getDate())), el('s', {}, dt.toLocaleDateString('he-IL', { month: 'short' }))),
-    el('div', { class: 't' }, e.title, el('small', {}, e.time || 'כל היום', m ? el('span', { class: 'tag' }, el('i', { style: 'background:' + m.color }), m.name) : null)),
-    deletable ? el('button', { class: 'x', 'aria-label': 'מחק', onclick: async () => { if (await ask('למחוק את האירוע?', e.title, 'מחק', true)) api('DELETE', '/api/events/' + e.id); } }, icon('trash')) : null);
+    el('div', { class: 'badge' }, el('b', {}, String(dt.getDate())), el('s', {}, dt.toLocaleDateString(loc(), { month: 'short' }))),
+    el('div', { class: 't' }, e.title, el('small', {}, e.time || t('allDay'), m ? el('span', { class: 'tag' }, el('i', { style: 'background:' + m.color }), m.name) : null)),
+    deletable ? el('button', { class: 'x', 'aria-label': t('delete'), onclick: async () => { if (await ask(t('deleteEvent'), e.title, t('delete'), true)) api('DELETE', '/api/events/' + e.id); } }, icon('trash')) : null);
 }
 function upcoming(n) {
   const today = localISO(), ev = S.events.filter(e => e.date >= today).slice(0, n);
-  return ev.length ? ev.map(e => eventRow(e)) : empty('cal', 'אין אירועים קרובים', 'היומן פנוי');
+  return ev.length ? ev.map(e => eventRow(e)) : empty('cal', t('noUpcoming'), t('calFree'));
 }
 
-// ---- יומן ----
+// ---- Calendar ----
 function renderCal() {
-  const t = el('input', { placeholder: 'מה קורה?', maxLength: 100, required: true });
+  const ti = el('input', { placeholder: t('whatsHappening'), maxLength: 100, required: true });
   const d = el('input', { type: 'date', required: true, value: localISO(), style: 'flex:1.4' });
   const tm = el('input', { type: 'time', style: 'flex:1' });
   view.append(el('form', { class: 'card', onsubmit: async e => {
     e.preventDefault();
-    await api('POST', '/api/events', { title: t.value, date: d.value, time: tm.value, member_id: me }); t.value = ''; tm.value = '';
-  } }, el('h2', {}, icon('plus'), 'אירוע חדש'), el('div', { class: 'addbar' }, t, el('button', { class: 'plus', 'aria-label': 'הוסף' }, icon('plus'))), el('div', { class: 'addbar', style: 'margin:0' }, d, tm)));
+    await api('POST', '/api/events', { title: ti.value, date: d.value, time: tm.value, member_id: me }); ti.value = ''; tm.value = '';
+  } }, el('h2', {}, icon('plus'), t('newEvent')), el('div', { class: 'addbar' }, ti, el('button', { class: 'plus', 'aria-label': t('add') }, icon('plus'))), el('div', { class: 'addbar', style: 'margin:0' }, d, tm)));
   const today = localISO(), groups = {};
   S.events.filter(e => e.date >= today).forEach(e => (groups[e.date] ||= []).push(e));
   const keys = Object.keys(groups);
-  if (!keys.length) return view.append(el('div', { class: 'card' }, empty('cal', 'אין אירועים קרובים', 'הוסיפו את הראשון למעלה')));
+  if (!keys.length) return view.append(el('div', { class: 'card' }, empty('cal', t('noUpcoming'), t('addFirst'))));
   keys.forEach(k => view.append(el('div', { class: 'date-h' }, relDay(k)), el('div', { class: 'card' }, groups[k].map(e => eventRow(e, true)))));
 }
 
-// ---- רשימות ----
+// ---- Lists ----
 function checkRow(i, kind) {
   const who = kind === 'tasks' && memberById(i.assignee_id);
   return el('div', { class: 'item' + (i.done ? ' done' : '') },
-    el('button', { class: 'chk', 'aria-label': 'סמן', onclick: () => api('PATCH', `/api/${kind}/${i.id}`, { done: !i.done }) }, icon('check')),
+    el('button', { class: 'chk', 'aria-label': t('mark'), onclick: () => api('PATCH', `/api/${kind}/${i.id}`, { done: !i.done }) }, icon('check')),
     el('div', { class: 't' }, i.title, who ? el('small', {}, who.name) : null),
-    el('button', { class: 'x', 'aria-label': 'מחק', onclick: () => api('DELETE', `/api/${kind}/${i.id}`) }, icon('trash')));
+    el('button', { class: 'x', 'aria-label': t('delete'), onclick: () => api('DELETE', `/api/${kind}/${i.id}`) }, icon('trash')));
 }
 function openList(items, kind, limit) {
   const l = items.filter(i => !i.done).slice(0, limit);
-  return l.length ? l.map(i => checkRow(i, kind)) : empty('tasks', 'הכל בוצע', 'אין כלום פתוח כרגע');
+  return l.length ? l.map(i => checkRow(i, kind)) : empty('tasks', t('allDone'), t('nothingOpen'));
 }
 function listForm(kind, placeholder, withAssignee) {
   const inp = el('input', { placeholder, maxLength: 120, required: true });
-  const sel = withAssignee ? el('select', {}, el('option', { value: '' }, 'לכולם'), S.members.map(m => el('option', { value: m.id }, m.name))) : null;
+  const sel = withAssignee ? el('select', {}, el('option', { value: '' }, t('everyone')), S.members.map(m => el('option', { value: m.id }, m.name))) : null;
   return el('form', { class: 'addbar', onsubmit: async e => {
     e.preventDefault();
     await api('POST', '/api/' + kind, { title: inp.value, member_id: me, assignee_id: sel ? sel.value : null }); inp.value = '';
-  } }, inp, sel, el('button', { class: 'plus', 'aria-label': 'הוסף' }, icon('plus')));
+  } }, inp, sel, el('button', { class: 'plus', 'aria-label': t('add') }, icon('plus')));
 }
 function renderTasks() {
-  view.append(el('div', { class: 'card' }, listForm('tasks', 'משימה חדשה', true), S.tasks.length ? S.tasks.map(i => checkRow(i, 'tasks')) : empty('tasks', 'אין משימות', 'הוסיפו משימה למשפחה')));
+  view.append(el('div', { class: 'card' }, listForm('tasks', t('newTask'), true), S.tasks.length ? S.tasks.map(i => checkRow(i, 'tasks')) : empty('tasks', t('noTasks'), t('addTaskHint'))));
 }
 function renderShop() {
   const hasDone = S.shopping.some(i => i.done);
-  view.append(el('div', { class: 'card' }, listForm('shopping', 'מה צריך לקנות?', false), S.shopping.length ? S.shopping.map(i => checkRow(i, 'shopping')) : empty('cart', 'הרשימה ריקה', 'כתבו מה חסר בבית')),
-    hasDone ? el('button', { class: 'btn ghost block', onclick: () => api('POST', '/api/shopping/clear-done') }, 'נקה פריטים שנקנו') : null);
+  view.append(el('div', { class: 'card' }, listForm('shopping', t('whatToBuy'), false), S.shopping.length ? S.shopping.map(i => checkRow(i, 'shopping')) : empty('cart', t('listEmpty'), t('writeMissing'))),
+    hasDone ? el('button', { class: 'btn ghost block', onclick: () => api('POST', '/api/shopping/clear-done') }, t('clearBought')) : null);
 }
 
 // ---- Home Assistant ----
 async function renderHA() {
-  const box = el('div', { class: 'card' }, el('h2', {}, icon('bulb'), 'בית חכם'), el('p', { class: 'muted' }, 'טוען...'));
+  const box = el('div', { class: 'card' }, el('h2', {}, icon('bulb'), t('ha')), el('p', { class: 'muted' }, t('loading')));
   view.append(box);
   let r; try { r = await (await fetch('/api/ha')).json(); } catch { r = {}; }
-  box.replaceChildren(el('h2', {}, icon('bulb'), 'בית חכם'));
-  if (!r.entities || !r.entities.length) return box.append(empty('bulb', 'אין ישויות', 'הגדירו HA_ENTITIES'));
-  const label = { on: 'דלוק', off: 'כבוי', unavailable: 'לא זמין' };
+  box.replaceChildren(el('h2', {}, icon('bulb'), t('ha')));
+  if (!r.entities || !r.entities.length) return box.append(empty('bulb', t('noEntities'), t('setEntities')));
+  const label = { on: t('haOn'), off: t('haOff'), unavailable: t('haUnavailable') };
   r.entities.forEach(e => box.append(el('div', { class: 'item' },
     el('div', { class: 't' }, e.name, el('small', {}, label[e.state] || e.state)),
-    e.actionable ? el('button', { class: 'btn' + (e.state === 'on' ? '' : ' ghost'), onclick: async () => { await api('POST', '/api/ha/trigger', { entity_id: e.id }); setTimeout(() => tab === 'ha' && render(), 600); } }, e.domain === 'scene' || e.domain === 'script' || e.domain === 'button' ? 'הפעל' : 'החלף') : null)));
+    e.actionable ? el('button', { class: 'btn' + (e.state === 'on' ? '' : ' ghost'), onclick: async () => { await api('POST', '/api/ha/trigger', { entity_id: e.id }); setTimeout(() => tab === 'ha' && render(), 600); } }, e.domain === 'scene' || e.domain === 'script' || e.domain === 'button' ? t('haRun') : t('haToggle')) : null)));
 }
 
-// ---- הגדרות (מנהל) ----
-const THEMES = { light: ['בהיר', '#f3f4f8', '#fff'], dark: ['כהה', '#0b0d12', '#2a3142'], sunset: ['שקיעה', '#fdf1e8', '#ffc9a3'], ocean: ['ים', '#e9f3f9', '#a9d6ea'], forest: ['יער', '#eaf3ec', '#b4dbbb'] };
-const BACKGROUNDS = [['', 'ללא'], ['#ffd6a5,#ffadad', 'שקיעה'], ['#a0c4ff,#bdb2ff', 'סגלגל'], ['#caffbf,#9bf6ff', 'מנטה'], ['#2c3e50,#4ca1af', 'ים עמוק'], ['#fdfcfb,#e2d1c3', 'חול']];
+// ---- Settings (admin) ----
+const THEMES = { light: ['thLight', '#f3f4f8', '#fff'], dark: ['thDark', '#0b0d12', '#2a3142'], sunset: ['thSunset', '#fdf1e8', '#ffc9a3'], ocean: ['thOcean', '#e9f3f9', '#a9d6ea'], forest: ['thForest', '#eaf3ec', '#b4dbbb'] };
+const BACKGROUNDS = [['', 'bgNone'], ['#ffd6a5,#ffadad', 'bgSunset'], ['#a0c4ff,#bdb2ff', 'bgViolet'], ['#caffbf,#9bf6ff', 'bgMint'], ['#2c3e50,#4ca1af', 'bgDeep'], ['#fdfcfb,#e2d1c3', 'bgSand']];
 const ACCENTS = ['#4f6bff', '#7c5cff', '#e8365d', '#ff7a3d', '#16a870', '#0ea5c6'];
 function renderSettings() {
   if (!S.adminExists) {
-    const pin = el('input', { type: 'password', placeholder: 'קוד מנהל (4 תווים ומעלה)', minLength: 4, required: true });
+    const pin = el('input', { type: 'password', placeholder: t('adminPin'), minLength: 6, required: true });
     return view.append(el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/setup', { pin: pin.value }); localStorage.adminToken = r.token; await load(); } },
-      empty('lock', 'יצירת מנהל', 'מי שבוחר את הקוד הראשון הופך למנהל: רק הוא משנה עיצוב, מסיר בני משפחה ומחליף קוד.'), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, 'צור'))));
+      empty('lock', t('createAdmin'), t('createAdminText')), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, t('create')))));
   }
   if (!S.isAdmin) {
-    const pin = el('input', { type: 'password', placeholder: 'קוד מנהל', required: true });
+    const pin = el('input', { type: 'password', placeholder: t('adminCode'), required: true });
     return view.append(el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/login', { pin: pin.value }); localStorage.adminToken = r.token; await load(); } },
-      empty('lock', 'אזור מנהל', 'ההגדרות זמינות רק למנהל המשפחה.'), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, 'כניסה'))));
+      empty('lock', t('adminArea'), t('adminOnly')), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, t('signIn')))));
   }
   const set = (k, v) => api('POST', '/api/admin/settings', { [k]: v });
-  const nm = el('input', { value: S.settings.familyName, maxLength: 40 });
-  const np = el('input', { type: 'password', placeholder: 'קוד חדש', minLength: 4 });
+  const nm = el('input', { value: S.settings.familyName, placeholder: t('ourFamily'), maxLength: 40 });
+  const np = el('input', { type: 'password', placeholder: t('newPin'), minLength: 6 });
   const cur = S.settings;
   view.append(
-    el('div', { class: 'sec' }, 'כללי'),
-    el('form', { class: 'card', onsubmit: e => { e.preventDefault(); set('familyName', nm.value); toast('נשמר'); } }, el('div', { class: 'addbar', style: 'margin:0' }, nm, el('button', { class: 'btn' }, 'שמור'))),
-    el('div', { class: 'sec' }, 'מראה'),
+    el('div', { class: 'sec' }, t('secGeneral')),
+    el('form', { class: 'card', onsubmit: e => { e.preventDefault(); set('familyName', nm.value); toast(t('saved')); } }, el('div', { class: 'addbar', style: 'margin:0' }, nm, el('button', { class: 'btn' }, t('save')))),
+    el('div', { class: 'sec' }, t('secLook')),
     el('div', { class: 'card' },
-      el('h2', {}, 'ערכת נושא'),
-      el('div', { class: 'themes' }, Object.entries(THEMES).map(([k, [n, bg, c]]) => el('button', { class: 'th' + (cur.theme === k ? ' on' : ''), onclick: () => set('theme', k) }, el('span', { class: 'pv', style: 'background:' + bg }, el('i', { style: 'background:' + c })), n))),
-      el('h2', { style: 'margin-top:18px' }, 'רקע'),
-      el('div', { class: 'dots' }, BACKGROUNDS.map(([v, n]) => el('button', { class: 'dotbtn' + ((cur.background || '') === v ? ' on' : ''), title: n, 'aria-label': n, style: 'background:' + (v ? `linear-gradient(160deg,${v.split(',')[0]},${v.split(',')[1]})` : 'var(--card2)'), onclick: () => set('background', v) }))),
-      el('h2', { style: 'margin-top:18px' }, 'צבע ראשי'),
+      el('h2', {}, t('theme')),
+      el('div', { class: 'themes' }, Object.entries(THEMES).map(([k, [n, bg, c]]) => el('button', { class: 'th' + (cur.theme === k ? ' on' : ''), onclick: () => set('theme', k) }, el('span', { class: 'pv', style: 'background:' + bg }, el('i', { style: 'background:' + c })), t(n)))),
+      el('h2', { style: 'margin-top:18px' }, t('background')),
+      el('div', { class: 'dots' }, BACKGROUNDS.map(([v, n]) => el('button', { class: 'dotbtn' + ((cur.background || '') === v ? ' on' : ''), title: t(n), 'aria-label': t(n), style: 'background:' + (v ? `linear-gradient(160deg,${v.split(',')[0]},${v.split(',')[1]})` : 'var(--card2)'), onclick: () => set('background', v) }))),
+      el('h2', { style: 'margin-top:18px' }, t('accent')),
       el('div', { class: 'dots' }, ACCENTS.map(c => el('button', { class: 'dotbtn' + (cur.accent === c ? ' on' : ''), 'aria-label': c, style: 'background:' + c, onclick: () => set('accent', c) }, cur.accent === c ? icon('check') : null)))),
-    el('div', { class: 'sec' }, 'משפחה'),
+    el('div', { class: 'sec' }, t('secFamily')),
     el('div', { class: 'card' }, S.members.map(m => el('div', { class: 'item' }, avatar(m, 'sm'), el('div', { class: 't' }, m.name),
-      el('button', { class: 'x', 'aria-label': 'הסר', onclick: async () => { if (await ask('להסיר את ' + m.name + '?', 'האירועים והמשימות יישארו.', 'הסר', true)) api('DELETE', '/api/members/' + m.id); } }, icon('trash')))),
-      el('div', { style: 'margin-top:12px' }, addMemberForm('הוסף', false))),
-    el('div', { class: 'sec' }, 'אבטחה'),
-    el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/pin', { pin: np.value }); localStorage.adminToken = r.token; np.value = ''; toast('הקוד הוחלף'); } },
-      el('div', { class: 'addbar', style: 'margin:0' }, np, el('button', { class: 'btn' }, 'החלף קוד'))),
-    el('button', { class: 'btn ghost block', onclick: async () => { await api('POST', '/api/admin/logout'); localStorage.removeItem('adminToken'); await load(); } }, 'יציאה ממצב מנהל'));
+      el('button', { class: 'x', 'aria-label': t('remove'), onclick: async () => { if (await ask(t('removeAsk', m.name), t('removeText'), t('remove'), true)) api('DELETE', '/api/members/' + m.id); } }, icon('trash')))),
+      el('div', { style: 'margin-top:12px' }, addMemberForm(t('add'), false))),
+    el('div', { class: 'sec' }, t('secSecurity')),
+    el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/pin', { pin: np.value }); localStorage.adminToken = r.token; np.value = ''; toast(t('pinChanged')); } },
+      el('div', { class: 'addbar', style: 'margin:0' }, np, el('button', { class: 'btn' }, t('changePin')))),
+    el('button', { class: 'btn ghost block', onclick: async () => { await api('POST', '/api/admin/logout'); localStorage.removeItem('adminToken'); await load(); } }, t('exitAdmin')));
 }
 
 // ---- Push + SSE ----
@@ -272,9 +276,9 @@ async function registerPush(ask) {
     if (Notification.permission !== 'granted') return;
     const { publicKey } = await (await fetch('/api/vapid')).json();
     const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(publicKey) });
-    await api('POST', '/api/subscribe', { subscription: sub.toJSON(), member_id: me });
-    if (ask) { toast('התראות הופעלו'); render(); }
-  } catch (e) { console.warn('push', e); if (ask) toast('לא הצלחנו להפעיל התראות'); }
+    await api('POST', '/api/subscribe', { subscription: sub.toJSON(), member_id: me, lang: LANG });
+    if (ask) { toast(t('notifEnabled')); render(); }
+  } catch (e) { console.warn('push', e); if (ask) toast(t('notifFailed')); }
 }
 function beep() {
   try {
@@ -285,7 +289,7 @@ function beep() {
 function showDinner(p) {
   const o = $('#overlay');
   o.hidden = false;
-  o.replaceChildren(el('div', { class: 'ring' }, icon('utensils')), el('h2', {}, 'בואו לאכול!'), el('p', {}, p.body), el('button', { onclick: () => { o.hidden = true; } }, 'בדרך!'));
+  o.replaceChildren(el('div', { class: 'ring' }, icon('utensils')), el('h2', {}, t('dinnerOverlay')), el('p', {}, (p.name ? p.name + ': ' : '') + t('dinnerBody')), el('button', { onclick: () => { o.hidden = true; } }, t('onMyWay')));
   navigator.vibrate && navigator.vibrate([300, 150, 300, 150, 600]);
   beep();
 }

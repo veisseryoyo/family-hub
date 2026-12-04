@@ -4,17 +4,21 @@ storage:
   dataRoot: data
 category: files
 name: Family Hub
-version: "1.0.0"
-tagline: יומן, משימות, קניות וכפתור ארוחה למשפחה
+version: "1.1.0"
+tagline: Shared calendar, tasks, shopping list and a "dinner is ready" button
 description: >-
-  אפליקציה משפחתית קטנה: יומן משותף, משימות, רשימת קניות וכפתור "בואו לאכול, האוכל מוכן" עם התראות לכל הטלפונים.
+  A small app for your household: a shared calendar, tasks, a shopping list and a one-tap "dinner is ready" alert that reaches every phone.
 
 
-  לקבלת התראות ב-Android צריך לפתוח את האפליקציה דרך HTTPS ולהתקין פעם אחת את תעודת ה-HTTPS של ה-Umbrel בטלפון (הגדרות ב-Umbrel ← Advanced settings ← Network ← HTTPS access).
+  Available in English and Hebrew, with a language switch on every device. Choose a theme, a background and an accent color. Optional Home Assistant buttons.
 
 
-  אין סיסמאות לבני המשפחה, לכן האפליקציה מיועדת לרשת הביתית בלבד.
-releaseNotes: ""
+  To get alerts when the app is closed (Android), open the app over HTTPS and install your Umbrel's HTTPS certificate on the phone once: Umbrel Settings > Advanced settings > Network > HTTPS access.
+
+
+  Family members pick their name without a password, so keep the Umbrel login on and do not expose the app to the internet. All data stays on your Umbrel. No accounts, no analytics.
+releaseNotes: >-
+  English and Hebrew with a language switch. Security hardening. Umbrel login is now required by default.
 developer: Yoyo
 website: https://github.com/veisseryoyo/family-hub
 dependencies: []
@@ -23,7 +27,10 @@ support: https://github.com/veisseryoyo/family-hub/issues
 port: 8187
 requiresHttps: true
 icon: https://raw.githubusercontent.com/veisseryoyo/family-hub/main/public/icon-512.png
-gallery: []
+gallery:
+  - https://raw.githubusercontent.com/veisseryoyo/family-hub/main/docs/screenshots/en-home.png
+  - https://raw.githubusercontent.com/veisseryoyo/family-hub/main/docs/screenshots/en-calendar.png
+  - https://raw.githubusercontent.com/veisseryoyo/family-hub/main/docs/screenshots/en-settings.png
 path: ""
 defaultUsername: ""
 defaultPassword: ""

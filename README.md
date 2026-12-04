@@ -1,105 +1,82 @@
 # Family Hub 🏠
 
-אפליקציה משפחתית קטנה שרצה על ה-NAS בבית: **יומן משותף, משימות, רשימת קניות, כפתור "בואו לאכול, האוכל מוכן"** ואזור מנהל לעיצוב. אופציונלי: חיבור ל-Home Assistant.
-בנויה כ-PWA (אפשר "להתקין" על מסך הבית באנדרואיד), בעברית מימין לשמאל. שרת Node.js אחד + SQLite, בלי שירותים חיצוניים בתשלום.
+A small self-hosted app for your household: **shared calendar, tasks, a shopping list and a one-tap "dinner is ready" button** that alerts every phone. English and Hebrew (switch on every device), themes and colors, optional Home Assistant buttons.
 
-> רעיון בהשראת [The Burrow](https://github.com/theNetworkChuck/the-burrow) (MIT), אבל נכתב מאפס וקטן בהרבה.
+It is a PWA (add it to the home screen), one Node.js server with SQLite. No accounts, no cloud, no analytics. One household per install: every family runs its own copy and owns its own data.
 
-## מה יש
-- 👤 פרופילים: בוחרים "מי אני" (בלי סיסמה, לרשת הביתית בלבד).
-- 📅 יומן, ✅ משימות (אפשר לשייך לאדם), 🛒 רשימת קניות. הכל מתעדכן חי אצל כולם.
-- 🍽️ כפתור ארוחה: שולח התראה לכל המשפחה.
-- ⚙️ הגדרות (מנהל בלבד, עם קוד): שם משפחה, ערכת נושא (בהיר/כהה/שקיעה/אוקיינוס/יער), רקע, צבע ראשי, הוספה/הסרה של בני משפחה, החלפת קוד.
-- 🏡 בית חכם (אם הוגדר Home Assistant).
+![Home](docs/screenshots/en-home.png) ![Calendar](docs/screenshots/en-calendar.png) ![Settings](docs/screenshots/en-settings.png)
 
-## התקנה על umbrelOS (הדרך הפשוטה)
-> לא נבדק עדיין על Umbrel אמיתי (נכתב לפי התיעוד של umbrelOS 2.x). אם משהו לא עובד, מדווחים ומתקנים.
+Hebrew version of this guide: [README.he.md](README.he.md). Privacy: [PRIVACY.md](PRIVACY.md). Security: [SECURITY.md](SECURITY.md). License: MIT.
 
-הפרויקט כולל "חנות אפליקציות קהילתית" של Umbrel (`umbrel-app-store.yml` + התיקייה `yoyo-family-hub`).
+## Features
+- Pick "who am I" on each phone (no password, for a trusted home network).
+- Calendar, tasks (assign to a person), shopping list. Changes show up live for everyone.
+- "Dinner is ready" alert to the whole family, with a full-screen alarm when the app is open and a push notification when it is closed (needs HTTPS, see below).
+- Admin area (protected by a code): family name, theme (light, dark, sunset, ocean, forest), background, accent color, add or remove family members, change the code.
+- English and Hebrew (right-to-left). The language is chosen per device with the button at the top; notifications arrive in that device's language. Adding a language: copy the `en` block in `public/i18n.js`.
+- Optional Home Assistant: switch lights or run scenes from the app.
 
-**פעם אחת, בצד GitHub:**
-1. הריפו צריך להיות **ציבורי** כדי ש-Umbrel יוכל לקרוא אותו ולמשוך את האימג' (Settings ← General ← Danger Zone ← Change visibility ← Public). אין בקוד סודות; הנתונים והמפתחות נשמרים רק ב-Umbrel.
-2. הלשונית **Actions** ← "Build image" ← Run workflow (או פשוט לחכות: זה רץ אוטומטית בכל דחיפה). אחרי כ-5 דקות האימג' `ghcr.io/veisseryoyo/family-hub:1.0.0` נבנה. ב-GitHub: הפרופיל ← Packages ← family-hub ← Package settings ← ודאו שהחבילה **Public**.
+## Install on umbrelOS (easiest)
+Not yet tested on every Umbrel version (written for umbrelOS 2.x).
 
-**ב-Umbrel:**
-1. App Store ← שלוש הנקודות למעלה ← **Community App Stores** ← הדביקו `https://github.com/veisseryoyo/family-hub` ← Add.
-2. בחרו את החנות "Yoyo" ← **Family Hub** ← Install.
-3. פתחו את האפליקציה. Umbrel ישאל אם לפתוח ב-HTTPS: אשרו.
+1. In Umbrel open the App Store, tap the three dots at the top, **Community App Stores**, paste the URL of this repository, and add it.
+2. Open the "Yoyo" store, then **Family Hub**, then Install.
+3. Open the app. Umbrel asks to open it over HTTPS: accept.
+4. Everyone in the household picks their name. The first person to open Settings creates the admin code.
 
-**התראות באנדרואיד (צריך HTTPS מהימן):**
-Umbrel 2.x מגיש כל אפליקציה גם ב-HTTPS עם תעודה שהוא יוצר בעצמו, ולכן בכרום יופיע אזהרה. כדי שהתראות יעבדו, פעם אחת בכל טלפון:
-1. בטלפון פתחו את Umbrel ← Settings ← Advanced settings ← Network ← HTTPS access ← How to use HTTPS ← Advanced certificate settings ← Android ← Download certificate.
-2. הגדרות הטלפון ← אבטחה ← הצפנה ופרטי כניסה ← התקנת תעודה ← **תעודת CA** ← בחרו את הקובץ.
-3. סגרו ופתחו את כרום, היכנסו ל-`https://umbrel.local:8187` (או לכתובת ה-IP של השרת), בחרו מי אתם ולחצו "אשר התראות".
-4. תפריט כרום ← "הוספה למסך הבית".
+**Notifications on Android (once per phone):** Umbrel serves apps over HTTPS with its own certificate, so the browser warns until you trust it. Open Umbrel, Settings, Advanced settings, Network, HTTPS access, Advanced certificate settings, choose Android and download the certificate. Then on the phone: Settings, Security, Encryption and credentials, Install a certificate, **CA certificate**. Reopen Chrome, go to `https://umbrel.local:8187`, pick your name, tap Enable notifications, and use the menu, "Add to Home screen".
+On iPhone, notifications work only after "Add to Home Screen" (iOS 16.4 or newer).
 
-הערות:
-- הנתונים (מסד נתונים, מפתחות התראות) נשמרים בתיקיית האפליקציה ב-Umbrel ונכללים בגיבוי של Umbrel.
-- ברירת המחדל כאן: **בלי כניסה של Umbrel** לפני האפליקציה (`PROXY_AUTH_ADD: "false"`), כי בני המשפחה בוחרים פרופיל בלי סיסמה. אפשר למחוק את השורה כדי לדרוש כניסה ל-Umbrel.
-- אם כתובת ה-IP של השרת משתנה, התעודה של Umbrel מכסה גם `umbrel.local`: עדיף להשתמש בו.
-- גישה מבחוץ לבית: רק דרך Tailscale (אפליקציה ב-Umbrel). שם התעודה לא מכסה את כתובת ה-Tailscale, ולכן תופיע אזהרה ואין התראות Push.
-- עדכון גרסה: משנים `version` ב-`umbrel-app.yml` ובתג האימג' ב-`docker-compose.yml` ובקובץ ה-workflow, דוחפים, ובודקים עדכון ב-Umbrel.
+**Security on Umbrel:** the Umbrel login stays on, so only people who can sign in to your Umbrel reach the app. Do not turn it off, and do not expose the app to the internet. For remote access use Tailscale (notifications will not work there, because the Umbrel certificate does not cover Tailscale addresses).
 
----
+**Updating:** Umbrel shows updates when the store's `version` changes.
 
-## התקנה על שרת Docker רגיל (במקום Umbrel)
-(הוראות Docker כלליות, בלי Umbrel)
+## Install with Docker (any server or NAS)
+1. Get the code (`git clone` or copy the folder) onto the server.
+2. Edit `docker-compose.yml`: set `HOST_NAMES` to the server's IP address on your home network (give it a fixed IP in the router).
+3. Run `docker compose up -d --build`.
+4. On a phone on the same Wi-Fi open `http://IP:8080` for a quick start, or `https://IP:8443` for notifications.
 
-1. העתיקו את התיקייה ל-NAS (או `git clone`), ופתחו טרמינל (SSH / Portainer / TrueNAS Apps).
-2. ערכו את `docker-compose.yml`:
-   - `HOST_NAMES`: **כתובת ה-IP של ה-NAS ברשת הביתית** (למשל `192.168.1.50`). מומלץ להגדיר ב-ראוטר כתובת קבועה ל-NAS. אפשר להוסיף גם שם, מופרד בפסיק.
-3. הפעילו: `docker compose up -d --build`
-4. בטלפון (באותה רשת Wi-Fi) פתחו `http://IP:8080` להתחלה מהירה, או `https://IP:8443` להתראות (ראו למטה).
-5. המשתמש הראשון שנכנס ל"הגדרות" ובוחר קוד הופך למנהל. אפשר גם להגדיר מראש `ADMIN_PIN` במשתנה סביבה.
+Data (database, notification keys, certificates) is stored in `./data`. Back it up and never commit it.
 
-הנתונים נשמרים בתיקיית `./data` (מסד נתונים, מפתחות התראות, תעודות). **גבו אותה, ואל תעלו אותה ל-git.**
+### Notifications with the built-in HTTPS
+Android only allows web push over HTTPS, even on a home network. On first start the server creates its own certificate authority and a certificate for `HOST_NAMES`. Once per phone:
+1. In Chrome open `http://IP:8080/ca.crt` and download it.
+2. Settings, Security, Encryption and credentials, Install a certificate, **CA certificate**, pick the file.
+3. Open `https://IP:8443`, pick your name, tap Enable notifications.
 
-## התראות: הדרך שבחרנו, והפשרות
-אנדרואיד מאפשר התראות Push לאפליקציית ווב רק מכתובת **HTTPS**, גם ברשת ביתית. לכן:
+Honest trade-offs:
+- Push goes through Google (FCM), Mozilla or Apple servers. It is free and needs no account, the content is encrypted, but the phone needs internet access.
+- Whoever installs the home CA trusts it. Keep `data/certs/ca.key` private.
+- If the server's IP changes the certificate no longer matches, so use a fixed IP.
+- Without HTTPS, an open app shows a full-screen red alert with sound. A closed app gets nothing (an Android limit).
 
-**מצב מומלץ: HTTPS עם רשות אישורים ביתית (כבר מובנה)**
-בהפעלה הראשונה השרת יוצר רשות אישורים (CA) משלו ותעודה לכתובת ה-NAS. פעם אחת בכל טלפון:
-1. בכרום בטלפון פתחו `http://IP:8080/ca.crt` והורידו את הקובץ.
-2. הגדרות ← אבטחה ← הצפנה ופרטי כניסה ← התקנת תעודה ← **תעודת CA** ← בחרו את הקובץ.
-3. פתחו `https://IP:8443`, בחרו מי אתם, ולחצו "אשר התראות".
-4. (אופציונלי) תפריט כרום ← "הוספה למסך הבית".
-
-**פשרות, בכנות:**
-- התראות Push באנדרואיד עוברות בדרך דרך שרתי Google (FCM). זה חינמי, בלי חשבון ובלי מפתחות שלכם, אבל **צריך אינטרנט בטלפון** ולא רק רשת ביתית. התוכן מוצפן.
-- מי שמתקין CA ביתי סומך על התעודה הזו. המפתח הפרטי שלה יושב ב-`data/certs/ca.key`: שמרו עליו, ואל תשתפו אותו. התעודה של השרת תקפה ~800 יום ותתחדש אם משנים `HOST_NAMES` (למחוק את `data/certs/server.crt` לחידוש ידני).
-- אם כתובת ה-IP של ה-NAS משתנה, התעודה לא תתאים: לכן כתובת קבועה.
-
-**גיבוי כשאין HTTPS (HTTP בלבד):** כשהאפליקציה פתוחה (SSE) מופיע מסך מלא אדום עם צליל ורטט. כשהאפליקציה סגורה אין התראה, זו מגבלה של אנדרואיד.
-
-האפליקציה שולחת את ההתראה לכולם חוץ מהמשגר, ומונעת לחיצות חוזרות (5 שניות).
-
-## Home Assistant (אופציונלי)
-הוסיפו ל-`environment` ב-compose (או לקובץ `.env` שלא עולה ל-git):
+## Home Assistant (optional)
+Add to `environment` in the compose file (or a `.env` file that is not committed):
 ```
 HA_URL: "http://192.168.1.60:8123"
-HA_TOKEN: "<Long-Lived Access Token>"      # או HA_TOKEN_FILE עם נתיב לקובץ סוד
-HA_ENTITIES: "light.salon,switch.boiler,scene.movie,script.goodnight"
+HA_TOKEN: "<long-lived access token>"      # or HA_TOKEN_FILE with a path to a secret file
+HA_ENTITIES: "light.living_room,switch.boiler,scene.movie,script.goodnight"
 ```
-- טוקן: ב-Home Assistant ← הפרופיל שלכם ← Security ← Long-lived access tokens ← Create.
-- לשונית "בית חכם" מופיעה רק כשהוגדרו URL וטוקן. מציגה את המצב של הישויות ב-`HA_ENTITIES` ומאפשרת להחליף (light/switch/fan/cover/input_boolean) או להפעיל (scene/script/button).
-- הטוקן נשאר בשרת בלבד ולא נשלח לטלפונים. אפשר לשלוט **רק** בישויות שרשומות ב-`HA_ENTITIES`.
-- כל בן משפחה יכול להפעיל אותן. אל תכניסו מנעולים/שער.
+Create the token in Home Assistant: your profile, Security, Long-lived access tokens. The Smart home tab appears only when a URL and token are set. The token stays on the server. Only the entities in `HA_ENTITIES` can be controlled, and every family member can use them. Do not add locks or garage doors.
 
-## אבטחה
-- אין סיסמאות לבני משפחה: זה מתאים לרשת ביתית **בלבד**. אל תחשפו לאינטרנט כך. אם תרצו בעתיד, נוסיף כניסה אמיתית (למשל VPN כמו Tailscale או כניסה עם סיסמה).
-- קוד המנהל נשמר כ-hash (scrypt), עם הגבלת ניסיונות.
-- אל תעלו ל-git: `data/`, `.env`, טוקנים. כבר ב-`.gitignore`.
+## Configuration
+| Variable | Meaning |
+| --- | --- |
+| `PORT` | HTTP port inside the container (default 8080) |
+| `DATA_DIR` | where data is stored (default `./data`, `/data` in Docker) |
+| `HOST_NAMES` | enables the built-in HTTPS for these addresses (plain Docker only) |
+| `ADMIN_PIN` | pre-set the admin code (6+ characters) |
+| `VAPID_SUBJECT` | contact for web push, e.g. `mailto:you@example.com` |
+| `TRUST_PROXY` | `true` to trust `X-Forwarded-For` behind your own reverse proxy |
+| `HA_URL`, `HA_TOKEN`, `HA_ENTITIES` | Home Assistant, see above |
 
-## פיתוח
+## Development
 ```
 npm install
 node --no-warnings server.js     # http://localhost:8080
-node test.js                     # בדיקות זרימה
+node test.js                     # flow, security and translation tests
 ```
-דרוש Node 22.5+ (משתמש ב-`node:sqlite` המובנה). בלי `HOST_NAMES` ה-HTTPS כבוי.
+Needs Node 22.5 or newer (uses the built-in `node:sqlite`). Layout: `server.js` (API, live updates, push, optional HTTPS, Home Assistant), `public/` (UI, `i18n.js`, `sw.js`), `yoyo-family-hub/` (Umbrel package), `.github/workflows/docker.yml` (multi-arch image build).
 
-## מבנה
-`server.js` (API, SSE, Push, HTTPS, HA) · `public/` (הממשק, `sw.js` להתראות) · `test.js`
-
-## רעיונות להמשך
-כניסה אמיתית לחשיפה בחוץ · אירועים חוזרים · משימות לפי תאריך · הרשאות HA לפי אדם.
+Inspired by [The Burrow](https://github.com/theNetworkChuck/the-burrow) (MIT). Written from scratch.

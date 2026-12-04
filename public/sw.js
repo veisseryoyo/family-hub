@@ -1,12 +1,13 @@
-// Service worker: מקבל התראות Push ומציג אותן גם כשהאפליקציה סגורה.
+// Service worker: receives Web Push and shows the notification even when the app is closed.
+// The server sends the title/body already translated to the device's language.
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('push', e => {
-  let d = { title: 'בואו לאכול! 🍽️', body: 'האוכל מוכן' };
+  let d = { title: 'Family Hub', body: '', lang: 'en', dir: 'ltr' };
   try { d = e.data.json(); } catch {}
   e.waitUntil(self.registration.showNotification(d.title, {
     body: d.body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'dinner', renotify: true,
-    vibrate: [300, 150, 300, 150, 600], requireInteraction: true, dir: 'rtl', lang: 'he',
+    vibrate: [300, 150, 300, 150, 600], requireInteraction: true, dir: d.dir || 'ltr', lang: d.lang || 'en',
   }));
 });
 self.addEventListener('notificationclick', e => {

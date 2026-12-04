@@ -1,5 +1,5 @@
 'use strict';
-// Family Hub: שרת קטן אחד. Node 22 + SQLite מובנה + web-push.
+// Family Hub: one small server. Node 22 + built-in SQLite + web-push. One household per install.
 const http = require('node:http');
 const https = require('node:https');
 const fs = require('node:fs');
@@ -16,6 +16,10 @@ const HOST_NAMES = (process.env.HOST_NAMES || '').split(',').map(s => s.trim()).
 const PUBLIC_DIR = path.join(__dirname, 'public');
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+// ---------- Limits ----------
+const LIMITS = { members: 20, events: 5000, tasks: 2000, shopping: 1000, subs: 100, sse: 100 };
+const TRUST_PROXY = process.env.TRUST_PROXY === 'true'; // only behind a reverse proxy you control
+
 // ---------- DB ----------
 const db = new DatabaseSync(path.join(DATA_DIR, 'family.db'));
 db.exec(`
@@ -28,15 +32,16 @@ CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, member_id INTEGER, data TEXT NOT NULL);
 `);
+try { db.exec("ALTER TABLE subs ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'"); } catch {} // column exists already
 const COLORS = ['#e74c3c', '#3498db', '#2ecc71', '#f39c12', '#9b59b6', '#1abc9c', '#e67e22', '#34495e'];
 
-// ---------- VAPID (נוצר פעם אחת ונשמר ב-data, לא ב-git) ----------
+// ---------- VAPID (generated once, stored in data/, never in git) ----------
 const vapidFile = path.join(DATA_DIR, 'vapid.json');
 if (!fs.existsSync(vapidFile)) fs.writeFileSync(vapidFile, JSON.stringify(webpush.generateVAPIDKeys()), { mode: 0o600 });
 const vapid = JSON.parse(fs.readFileSync(vapidFile, 'utf8'));
 webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:family@example.com', vapid.publicKey, vapid.privateKey);
 
-// ---------- HTTPS עם רשות אישורים מקומית ----------
+// ---------- Optional built-in HTTPS with a local certificate authority (plain Docker installs) ----------
 function ensureCerts() {
   const dir = path.join(DATA_DIR, 'certs');
   fs.mkdirSync(dir, { recursive: true });
@@ -68,9 +73,9 @@ function broadcast(type, payload) {
   for (const res of clients) res.write(msg);
 }
 
-// ---------- הגדרות ומנהל ----------
+// ---------- Settings and admin ----------
 const THEMES = ['light', 'dark', 'sunset', 'ocean', 'forest'];
-const DEFAULTS = { familyName: 'המשפחה שלנו', theme: 'light', background: '', accent: '#4f6bff' };
+const DEFAULTS = { familyName: '', theme: 'light', background: '', accent: '#4f6bff' };
 const getSettings = () => {
   const out = { ...DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM settings').all()) out[r.key] = r.value;
@@ -81,7 +86,7 @@ const hashPin = (pin, salt) => crypto.scryptSync(pin, salt, 32).toString('hex');
 function setAdminPin(pin) {
   const salt = crypto.randomBytes(16).toString('hex');
   setSetting('_adminSalt', salt); setSetting('_adminHash', hashPin(pin, salt));
-  db.prepare('DELETE FROM sessions').run(); // מתנתק מכל המכשירים
+  db.prepare('DELETE FROM sessions').run(); // signs out every device
 }
 if (process.env.ADMIN_PIN && !getSettings()._adminHash) setAdminPin(process.env.ADMIN_PIN);
 const adminExists = () => !!getSettings()._adminHash;
@@ -92,11 +97,11 @@ function isAdmin(req) {
   const row = db.prepare('SELECT created_at FROM sessions WHERE token = ?').get(String(t));
   return !!row && Date.now() - row.created_at < SESSION_MS;
 }
-const needAdmin = req => { if (!isAdmin(req)) throw fail(403, 'נדרשת הרשאת מנהל'); };
+const needAdmin = req => { if (!isAdmin(req)) throw fail(403, 'errAdmin'); };
 const publicSettings = () => { const x = getSettings(); delete x._adminSalt; delete x._adminHash; return x; };
 const loginFails = new Map();
 
-// ---------- Home Assistant (אופציונלי) ----------
+// ---------- Home Assistant (optional) ----------
 const HA_URL = (process.env.HA_URL || '').replace(/\/+$/, '');
 let HA_TOKEN = process.env.HA_TOKEN || '';
 if (!HA_TOKEN && process.env.HA_TOKEN_FILE) { try { HA_TOKEN = fs.readFileSync(process.env.HA_TOKEN_FILE, 'utf8').trim(); } catch {} }
@@ -126,8 +131,22 @@ const q = {
 const clean = (s, max) => String(s ?? '').trim().slice(0, max);
 const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s) && !isNaN(Date.parse(s));
 const isTime = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
-function fail(code, msg) { return Object.assign(new Error(msg), { code }); }
+function fail(code, key) { return Object.assign(new Error(key), { code, key }); }
+const count = t => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
+const full = (t, k) => { if (count(t) >= LIMITS[k]) throw fail(409, 'errLimit'); };
 let lastDinner = 0;
+// Push services we are willing to contact. Stops a client from making the server call arbitrary URLs.
+const PUSH_HOSTS = ['googleapis.com', 'push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
+function pushHostOk(ep) {
+  try { const u = new URL(ep); return u.protocol === 'https:' && !u.port && PUSH_HOSTS.some(h => u.hostname === h || u.hostname.endsWith('.' + h)); }
+  catch { return false; }
+}
+// Server-side texts (only what goes into push notifications).
+const LANG_TEXT = {
+  en: { title: 'Come eat! 🍽️', body: 'Dinner is ready', dir: 'ltr' },
+  he: { title: 'בואו לאכול! 🍽️', body: 'האוכל מוכן', dir: 'rtl' },
+};
+const pushPayload = (lang, p) => { const L = LANG_TEXT[lang] || LANG_TEXT.en; return { title: L.title, body: (p.name ? p.name + ': ' : '') + L.body, lang: LANG_TEXT[lang] ? lang : 'en', dir: L.dir }; };
 
 async function api(req, body, url) {
   const m = req.method, p = url.pathname;
@@ -140,22 +159,23 @@ async function api(req, body, url) {
     return { enabled: true, entities: await haEntities() };
   }
   if (m === 'POST' && p === '/api/ha/trigger') {
-    if (!HA_ON) throw fail(404, 'Home Assistant לא מוגדר');
+    if (!HA_ON) throw fail(404, 'errHaOff');
     const id = String(body.entity_id || ''), dom = id.split('.')[0], svc = HA_ACTIONS[dom];
-    if (!HA_ENTITIES.includes(id) || !svc) throw fail(400, 'ישות לא מורשית'); // רק מה שהוגדר ב-HA_ENTITIES
+    if (!HA_ENTITIES.includes(id) || !svc) throw fail(400, 'errHaEntity'); // only what is listed in HA_ENTITIES
     const service = svc === 'toggle' ? ['homeassistant', 'toggle'] : [dom, svc];
     try { await haFetch(`/api/services/${service[0]}/${service[1]}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) }); }
-    catch (e) { throw fail(502, 'Home Assistant לא הגיב'); }
+    catch (e) { throw fail(502, 'errHaDown'); }
     broadcast('ha'); return { ok: true };
   }
   if (m === 'GET' && p === '/api/vapid') return { publicKey: vapid.publicKey };
   if (m === 'GET' && p === '/api/health') return { ok: true };
   if (m === 'POST' && p === '/api/members') {
+    full('members', 'members');
     const name = clean(body.name, 30);
-    if (!name) throw fail(400, 'חסר שם');
+    if (!name) throw fail(400, 'errName');
     const color = COLORS[q.members().length % COLORS.length];
     try { r = db.prepare('INSERT INTO members (name, color) VALUES (?, ?)').run(name, color); }
-    catch { throw fail(409, 'השם כבר קיים'); }
+    catch { throw fail(409, 'errNameTaken'); }
     broadcast('change'); return { id: Number(r.lastInsertRowid) };
   }
   if (m === 'DELETE' && (r = p.match(/^\/api\/members\/(\d+)$/))) {
@@ -165,8 +185,9 @@ async function api(req, body, url) {
     broadcast('change'); return { ok: true };
   }
   if (m === 'POST' && p === '/api/events') {
+    full('events', 'events');
     const title = clean(body.title, 100), date = clean(body.date, 10), time = clean(body.time, 5);
-    if (!title || !isDate(date) || (time && !isTime(time))) throw fail(400, 'פרטי אירוע לא תקינים');
+    if (!title || !isDate(date) || (time && !isTime(time))) throw fail(400, 'errEvent');
     r = db.prepare('INSERT INTO events (title, date, time, notes, member_id) VALUES (?, ?, ?, ?, ?)')
       .run(title, date, time || null, clean(body.notes, 300) || null, Number(body.member_id) || null);
     broadcast('change'); return { id: Number(r.lastInsertRowid) };
@@ -175,8 +196,9 @@ async function api(req, body, url) {
     db.prepare('DELETE FROM events WHERE id = ?').run(r[1]); broadcast('change'); return { ok: true };
   }
   if (m === 'POST' && p === '/api/tasks') {
+    full('tasks', 'tasks');
     const title = clean(body.title, 120);
-    if (!title) throw fail(400, 'חסר שם משימה');
+    if (!title) throw fail(400, 'errTask');
     r = db.prepare('INSERT INTO tasks (title, assignee_id, member_id) VALUES (?, ?, ?)')
       .run(title, Number(body.assignee_id) || null, Number(body.member_id) || null);
     broadcast('change'); return { id: Number(r.lastInsertRowid) };
@@ -189,8 +211,9 @@ async function api(req, body, url) {
     db.prepare('DELETE FROM tasks WHERE id = ?').run(r[1]); broadcast('change'); return { ok: true };
   }
   if (m === 'POST' && p === '/api/shopping') {
+    full('shopping', 'shopping');
     const title = clean(body.title, 80);
-    if (!title) throw fail(400, 'חסר פריט');
+    if (!title) throw fail(400, 'errItem');
     r = db.prepare('INSERT INTO shopping (title, member_id) VALUES (?, ?)').run(title, Number(body.member_id) || null);
     broadcast('change'); return { id: Number(r.lastInsertRowid) };
   }
@@ -203,23 +226,24 @@ async function api(req, body, url) {
   if (m === 'POST' && p === '/api/shopping/clear-done') {
     db.prepare('DELETE FROM shopping WHERE done = 1').run(); broadcast('change'); return { ok: true };
   }
-  // --- מנהל ---
+  // --- admin ---
   if (m === 'POST' && p === '/api/admin/setup') {
-    if (adminExists()) throw fail(409, 'כבר יש מנהל');
+    if (adminExists()) throw fail(409, 'errAdminExists');
     const pin = clean(body.pin, 64);
-    if (pin.length < 4) throw fail(400, 'קוד קצר מדי (לפחות 4 תווים)');
+    if (pin.length < 6) throw fail(400, 'errPinShort');
     setAdminPin(pin);
     const token = crypto.randomBytes(24).toString('hex');
     db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
     broadcast('change'); return { token };
   }
   if (m === 'POST' && p === '/api/admin/login') {
-    const ip = req.socket.remoteAddress, f = loginFails.get(ip) || { n: 0, until: 0 };
-    if (Date.now() < f.until) throw fail(429, 'יותר מדי ניסיונות, נסו עוד דקה');
+    const ip = clientIp(req), f = loginFails.get(ip) || { n: 0, until: 0 };
+    if (Date.now() < f.until) throw fail(429, 'errTries');
     const st = getSettings();
     const ok = st._adminHash && crypto.timingSafeEqual(Buffer.from(hashPin(String(body.pin || ''), st._adminSalt)), Buffer.from(st._adminHash));
-    if (!ok) { f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; } loginFails.set(ip, f); throw fail(401, 'קוד שגוי'); }
+    if (!ok) { f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; } loginFails.set(ip, f); throw fail(401, 'errPinWrong'); }
     loginFails.delete(ip);
+    db.prepare('DELETE FROM sessions WHERE created_at < ?').run(Date.now() - SESSION_MS);
     const token = crypto.randomBytes(24).toString('hex');
     db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
     return { token };
@@ -230,7 +254,7 @@ async function api(req, body, url) {
   if (m === 'POST' && p === '/api/admin/pin') {
     needAdmin(req);
     const pin = clean(body.pin, 64);
-    if (pin.length < 4) throw fail(400, 'קוד קצר מדי');
+    if (pin.length < 6) throw fail(400, 'errPinShort');
     setAdminPin(pin);
     const token = crypto.randomBytes(24).toString('hex');
     db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
@@ -238,37 +262,40 @@ async function api(req, body, url) {
   }
   if (m === 'POST' && p === '/api/admin/settings') {
     needAdmin(req);
-    if ('theme' in body) { if (!THEMES.includes(body.theme)) throw fail(400, 'ערכת נושא לא קיימת'); setSetting('theme', body.theme); }
+    if ('theme' in body) { if (!THEMES.includes(body.theme)) throw fail(400, 'errTheme'); setSetting('theme', body.theme); }
     if ('familyName' in body) setSetting('familyName', clean(body.familyName, 40) || DEFAULTS.familyName);
-    if ('accent' in body) { if (!/^#[0-9a-fA-F]{6}$/.test(body.accent)) throw fail(400, 'צבע לא תקין'); setSetting('accent', body.accent); }
+    if ('accent' in body) { if (!/^#[0-9a-fA-F]{6}$/.test(body.accent)) throw fail(400, 'errColor'); setSetting('accent', body.accent); }
     if ('background' in body) {
       const b = clean(body.background, 500);
-      // רק צבע (#rrggbb) או שני צבעים לגרדיינט "#aaa,#bbb"; ללא כתובות חיצוניות
-      if (b && !/^#[0-9a-fA-F]{6}(,#[0-9a-fA-F]{6})?$/.test(b)) throw fail(400, 'רקע לא תקין');
+      // only one color (#rrggbb) or two for a gradient "#aaa,#bbb"; no external URLs
+      if (b && !/^#[0-9a-fA-F]{6}(,#[0-9a-fA-F]{6})?$/.test(b)) throw fail(400, 'errBg');
       setSetting('background', b);
     }
     broadcast('change'); return { ok: true };
   }
   if (m === 'POST' && p === '/api/subscribe') {
     const sub = body.subscription;
-    if (!sub || typeof sub.endpoint !== 'string' || !sub.keys) throw fail(400, 'מנוי לא תקין');
-    db.prepare('INSERT OR REPLACE INTO subs (endpoint, member_id, data) VALUES (?, ?, ?)')
-      .run(sub.endpoint, Number(body.member_id) || null, JSON.stringify(sub));
+    if (!sub || typeof sub.endpoint !== 'string' || sub.endpoint.length > 600 || !sub.keys
+      || typeof sub.keys.p256dh !== 'string' || typeof sub.keys.auth !== 'string' || !pushHostOk(sub.endpoint)) throw fail(400, 'errSub');
+    if (!db.prepare('SELECT 1 FROM subs WHERE endpoint = ?').get(sub.endpoint)) full('subs', 'subs');
+    const lang = LANG_TEXT[body.lang] ? body.lang : 'en';
+    db.prepare('INSERT OR REPLACE INTO subs (endpoint, member_id, data, lang) VALUES (?, ?, ?, ?)')
+      .run(sub.endpoint, Number(body.member_id) || null, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), lang);
     return { ok: true };
   }
   if (m === 'POST' && p === '/api/dinner') {
     const now = Date.now();
-    if (now - lastDinner < 5000) throw fail(429, 'כבר שלחו הרגע');
+    if (now - lastDinner < 5000) throw fail(429, 'errSent');
     lastDinner = now;
     const who = db.prepare('SELECT name FROM members WHERE id = ?').get(Number(body.member_id));
-    const payload = { from: Number(body.member_id) || null, title: 'בואו לאכול! 🍽️', body: (who ? who.name + ': ' : '') + 'האוכל מוכן', at: now };
+    const payload = { from: Number(body.member_id) || null, name: who ? who.name : '', at: now };
     broadcast('dinner', payload);
-    const subs = db.prepare('SELECT endpoint, member_id, data FROM subs').all();
+    const subs = db.prepare('SELECT endpoint, member_id, data, lang FROM subs').all();
     let sent = 0;
     await Promise.all(subs.map(async s => {
-      if (s.member_id && s.member_id === Number(body.member_id)) return; // לא לשולח
+      if (s.member_id && s.member_id === Number(body.member_id)) return; // not to the sender
       try {
-        await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(payload), { TTL: 600, urgency: 'high' });
+        await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(pushPayload(s.lang, payload)), { TTL: 600, urgency: 'high' });
         sent++;
       } catch (e) {
         if (e.statusCode === 404 || e.statusCode === 410) db.prepare('DELETE FROM subs WHERE endpoint = ?').run(s.endpoint);
@@ -277,7 +304,7 @@ async function api(req, body, url) {
     }));
     return { ok: true, pushed: sent, live: clients.size };
   }
-  throw fail(404, 'לא נמצא');
+  throw fail(404, 'errNotFound');
 }
 
 // ---------- HTTP ----------
@@ -285,11 +312,34 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 let caPath = null;
 
+const SEC_HEADERS = {
+  'Content-Security-Policy': "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'no-referrer',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+};
+// Simple per-client rate limit: a fixed window counter. Reads are cheap; writes are limited harder.
+const hits = new Map();
+setInterval(() => hits.clear(), 60000).unref();
+function clientIp(req) {
+  if (TRUST_PROXY) { const x = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(); if (x) return x; }
+  return req.socket.remoteAddress;
+}
+function limited(req, kind, max) {
+  const k = kind + ':' + clientIp(req), n = (hits.get(k) || 0) + 1;
+  hits.set(k, n);
+  return n > max;
+}
+
 function handler(req, res) {
   const url = new URL(req.url, 'http://x');
-  const send = (code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+  const head = (code, h) => res.writeHead(code, { ...SEC_HEADERS, ...h });
+  const send = (code, obj) => { head(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   if (req.method === 'GET' && url.pathname === '/api/stream') {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+    if (clients.size >= LIMITS.sse) return send(429, { key: 'errTooMany' });
+    head(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
     res.write('retry: 3000\n\n');
     clients.add(res);
     const ka = setInterval(() => res.write(': ping\n\n'), 25000);
@@ -297,28 +347,35 @@ function handler(req, res) {
     return;
   }
   if (url.pathname.startsWith('/api/')) {
-    let raw = '';
-    req.on('data', c => { raw += c; if (raw.length > 20000) req.destroy(); });
+    const write = req.method !== 'GET';
+    if (limited(req, write ? 'w' : 'r', write ? 120 : 600)) return send(429, { key: 'errTooMany' });
+    if (write && !String(req.headers['content-type'] || '').startsWith('application/json')) return send(415, { key: 'errGeneric' }); // forces a CORS preflight: blocks cross-site form posts (CSRF)
+    let raw = '', big = false;
+    req.on('data', c => { raw += c; if (raw.length > 20000 && !big) { big = true; send(413, { key: 'errTooBig' }); req.destroy(); } });
     req.on('end', async () => {
+      if (big) return;
       try {
         const body = raw ? JSON.parse(raw) : {};
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) throw fail(400, 'errGeneric');
         send(200, await api(req, body, url));
       } catch (e) {
-        if (!e.code) console.error(e);
-        send(e.code || 500, { error: e.code ? e.message : 'שגיאת שרת' });
+        const known = Number.isInteger(e.code) && e.key;
+        if (!known && !(e instanceof SyntaxError)) console.error(e);
+        send(known ? e.code : e instanceof SyntaxError ? 400 : 500, { key: known ? e.key : 'errGeneric' });
       }
     });
     return;
   }
   if (req.method === 'GET' && url.pathname === '/ca.crt' && caPath) {
-    res.writeHead(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="family-hub-ca.crt"' });
+    head(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="family-hub-ca.crt"' });
     return fs.createReadStream(caPath).pipe(res);
   }
-  if (req.method !== 'GET') return send(405, { error: 'method' });
+  if (req.method !== 'GET') return send(405, { key: 'errNotFound' });
   let rel = url.pathname === '/' ? '/index.html' : url.pathname;
-  const file = path.join(PUBLIC_DIR, path.normalize(rel).replace(/^(\.\.[/\\])+/, ''));
-  if (!file.startsWith(PUBLIC_DIR) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { res.writeHead(404); return res.end('404'); }
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': file.endsWith('sw.js') ? 'no-cache' : 'no-cache' });
+  let file;
+  try { file = path.join(PUBLIC_DIR, path.normalize(decodeURIComponent(rel)).replace(/^(\.\.[/\\])+/, '')); } catch { head(400, {}); return res.end('400'); }
+  if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { head(404, {}); return res.end('404'); }
+  head(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
   fs.createReadStream(file).pipe(res);
 }
 
@@ -329,4 +386,4 @@ if (HOST_NAMES.length) {
     caPath = c.ca;
     https.createServer({ key: c.key, cert: c.cert }, handler).listen(HTTPS_PORT, () => console.log(`HTTPS https://0.0.0.0:${HTTPS_PORT}  (CA: /ca.crt)`));
   } catch (e) { console.error('HTTPS disabled:', e.message); }
-} else console.log('HOST_NAMES not set: HTTPS disabled (no push when app is closed)');
+} else console.log('HOST_NAMES not set: built-in HTTPS disabled (use a reverse proxy or umbrelOS for HTTPS; push needs HTTPS)');

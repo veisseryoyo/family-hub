@@ -1,0 +1,10 @@
+# Changelog
+
+## 1.1.0
+- English and Hebrew with a language switch (per device). Push notifications use each device's language.
+- umbrelOS community app store package.
+- Security hardening: CSP and other headers, JSON-only API, rate limits, size limits, push endpoint allowlist, admin code now 6+ characters.
+- MIT license, English README, privacy and security notes.
+
+## 1.0.0
+- Calendar, tasks, shopping list, dinner call, admin settings, themes, optional Home Assistant.

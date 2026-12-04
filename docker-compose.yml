@@ -1,18 +1,17 @@
+# Plain Docker install (not umbrelOS). See README.md.
 services:
   family-hub:
     build: .
     container_name: family-hub
     restart: unless-stopped
     ports:
-      - "8080:8080"   # HTTP (בלי התראות כשהאפליקציה סגורה)
-      - "8443:8443"   # HTTPS (נדרש להתראות)
+      - "8080:8080"   # HTTP (no notifications while the app is closed)
+      - "8443:8443"   # HTTPS (needed for notifications)
     environment:
-      # הכתובת של ה-NAS ברשת הביתית: כתובת IP ו/או שם. מופרדים בפסיק.
-      # חשוב: להחליף לכתובת האמיתית!  (עדיף לתת ל-NAS כתובת IP קבועה בראוטר)
+      # The address of your server on the home network: IP and/or name, comma separated.
+      # Replace with the real one! (give the server a fixed IP in your router)
       HOST_NAMES: "192.168.1.50"
-      # מי שרואה כתובת עם ידיעה: אפשר לשנות אזור זמן לתצוגה
-      TZ: "Asia/Jerusalem"
-      # חובה למשלוח התראות לפי תקן: כתובת קשר (לא נשלח אליה כלום)
+      # Contact address required by the Web Push standard (nothing is sent to it)
       VAPID_SUBJECT: "mailto:family@example.com"
     volumes:
       - ./data:/data
