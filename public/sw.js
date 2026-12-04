@@ -6,7 +6,7 @@ self.addEventListener('push', e => {
   let d = { title: 'Family Hub', body: '', lang: 'en', dir: 'ltr' };
   try { d = e.data.json(); } catch {}
   e.waitUntil(self.registration.showNotification(d.title, {
-    body: d.body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'dinner', renotify: true,
+    body: d.body, icon: '/icon-192.png', badge: '/icon-192.png', tag: d.test ? 'test' : 'dinner', renotify: true,
     vibrate: [300, 150, 300, 150, 600], requireInteraction: true, dir: d.dir || 'ltr', lang: d.lang || 'en',
   }));
 });

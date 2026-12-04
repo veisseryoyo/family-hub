@@ -9,6 +9,9 @@ const ha = http.createServer((req, res) => {
   if (req.headers.authorization !== 'Bearer testtoken') { res.writeHead(401); return res.end(); }
   let b = ''; req.on('data', c => b += c); req.on('end', () => {
     res.setHeader('Content-Type', 'application/json');
+    if (req.url === '/api/config') return res.end(JSON.stringify({ location_name: 'Test Home', version: '2026.1' }));
+    if (req.url === '/api/states') return res.end(JSON.stringify([{ entity_id: 'light.kitchen', state: 'off', attributes: { friendly_name: 'Kitchen' } }, { entity_id: 'person.x', state: 'home', attributes: {} }]));
+    if (req.url === '/api/states/light.kitchen') return res.end(JSON.stringify({ state: haLight, attributes: { friendly_name: 'Kitchen' } }));
     if (req.url === '/api/states/light.salon') return res.end(JSON.stringify({ state: haLight, attributes: { friendly_name: 'Living room' } }));
     if (req.url === '/api/services/homeassistant/toggle') { haCalls.push(JSON.parse(b)); haLight = haLight === 'on' ? 'off' : 'on'; return res.end('[]'); }
     res.writeHead(404); res.end('{}');
@@ -30,17 +33,73 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   let st = (await call('GET', '/api/state')).j;
   assert.equal(st.events.length, 1); assert.equal(st.tasks[0].done, 1); assert.equal(st.shopping[0].done, 1);
   await call('POST', '/api/shopping/clear-done'); assert.equal((await call('GET', '/api/state')).j.shopping.length, 0);
-  // admin
+  // iCal parser and the safe fetcher
+  const { parseICS } = require('./lib/ics'), { fetchText } = require('./lib/safefetch');
+  const ics = 'BEGIN:VCALENDAR\nX-WR-TIMEZONE:Asia/Jerusalem\nBEGIN:VEVENT\nUID:a\nSUMMARY:Standup\nDTSTART:20300107T070000Z\nDTEND:20300107T073000Z\nRRULE:FREQ=WEEKLY;COUNT=3\nEND:VEVENT\nBEGIN:VEVENT\nUID:b\nSUMMARY:Trip\nDTSTART;VALUE=DATE:20300110\nDTEND;VALUE=DATE:20300112\nEND:VEVENT\nEND:VCALENDAR\n';
+  const ev = parseICS(ics, {});
+  assert.equal(ev.filter(x => x.title === 'Standup').map(x => x.date + ' ' + x.time).join(), '2030-01-07 09:00,2030-01-14 09:00,2030-01-21 09:00');
+  assert.equal(ev.filter(x => x.title === 'Trip').length, 2);
+  for (const u of ['http://example.com/a', 'https://127.0.0.1/a', 'https://10.0.0.3/a', 'https://100.95.68.116/a', 'https://localhost/a']) await assert.rejects(fetchText(u), u);
+  // admin and roles
   assert.equal((await call('POST', '/api/admin/settings', { theme: 'dark' })).s, 403);
   assert.equal((await call('DELETE', '/api/members/' + mem)).s, 403);
-  assert.equal((await call('POST', '/api/admin/setup', { pin: '12345' })).s, 400);
-  const tok = (await call('POST', '/api/admin/setup', { pin: '123456' })).j.token;
-  assert.equal((await call('POST', '/api/admin/setup', { pin: '9999' })).s, 409);
-  assert.equal((await call('POST', '/api/admin/login', { pin: 'nope' })).s, 401);
-  assert.equal((await call('POST', '/api/admin/settings', { theme: 'dark', background: '#ffd6a5,#ffadad' }, { 'X-Admin-Token': tok })).s, 200);
-  assert.equal((await call('POST', '/api/admin/settings', { background: 'url(http://evil)' }, { 'X-Admin-Token': tok })).s, 400);
-  st = (await call('GET', '/api/state', null, { 'X-Admin-Token': tok })).j;
-  assert.equal(st.settings.theme, 'dark'); assert.equal(st.isAdmin, true); assert.equal(st.settings._adminHash, undefined);
+  assert.equal((await call('POST', '/api/admin/setup', { member_id: mem, pin: '12345' })).s, 400);
+  assert.equal((await call('POST', '/api/admin/login', { member_id: mem, pin: '123456' })).s, 401); // nobody is admin yet
+  const tok = (await call('POST', '/api/admin/setup', { member_id: mem, pin: '123456' })).j.token;
+  assert.equal((await call('POST', '/api/admin/setup', { member_id: 2, pin: '999999' })).s, 409);
+  const sam = (await call('GET', '/api/state')).j.members.find(x => x.name === 'Sam').id;
+  const A = { 'X-Admin-Token': tok };
+  assert.equal((await call('POST', '/api/admin/login', { member_id: sam, pin: '123456' })).s, 401); // a regular member can never sign in, even with the owner's code
+  assert.equal((await call('POST', '/api/admin/login', { member_id: mem, pin: 'nope' })).s, 401);
+  assert.equal((await call('POST', '/api/admin/settings', { theme: 'dark', background: '#ffd6a5,#ffadad' }, A)).s, 200);
+  assert.equal((await call('POST', '/api/admin/settings', { background: 'url(http://evil)' }, A)).s, 400);
+  st = (await call('GET', '/api/state', null, A)).j;
+  assert.equal(st.settings.theme, 'dark'); assert.equal(st.isAdmin, true); assert.equal(st.isOwner, true); assert.equal(JSON.stringify(st).includes('pin_hash'), false);
+  assert.equal(st.members.find(x => x.id === mem).role, 'owner');
+  // promote Sam: owner only
+  assert.equal((await call('POST', `/api/admin/members/${sam}/role`, { role: 'admin', pin: '654321' })).s, 403);
+  assert.equal((await call('POST', `/api/admin/members/${sam}/role`, { role: 'admin', pin: '1' }, A)).s, 400);
+  assert.equal((await call('POST', `/api/admin/members/${sam}/role`, { role: 'admin', pin: '654321' }, A)).s, 200);
+  const stok = (await call('POST', '/api/admin/login', { member_id: sam, pin: '654321' })).j.token, SA = { 'X-Admin-Token': stok };
+  assert.equal((await call('POST', '/api/admin/settings', { accent: '#112233' }, SA)).s, 200);
+  assert.equal((await call('POST', `/api/admin/members/${sam}/role`, { role: 'member' }, SA)).s, 403); // an admin cannot manage roles
+  assert.equal((await call('DELETE', '/api/members/' + mem, null, SA)).s, 403); // nobody can remove the owner
+  assert.equal((await call('POST', `/api/admin/members/${mem}/role`, { role: 'member' }, A)).s, 403);
+  assert.equal((await call('POST', `/api/admin/members/${sam}/role`, { role: 'member' }, A)).s, 200);
+  assert.equal((await call('POST', '/api/admin/settings', { accent: '#112233' }, SA)).s, 403); // demoted: session is dead
+  assert.equal((await call('POST', '/api/admin/login', { member_id: sam, pin: '654321' })).s, 401);
+  // wallpaper
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(64)]);
+  const put = (body, h) => fetch('http://127.0.0.1:18080/api/admin/wallpaper', { method: 'PUT', headers: { 'Content-Type': 'image/png', ...h }, body });
+  assert.equal((await put(png, {})).status, 403);
+  assert.equal((await put(Buffer.from('<svg onload=alert(1)>'.repeat(5)), A)).status, 400);
+  assert.equal((await put(png, A)).status, 200);
+  const wp = await fetch('http://127.0.0.1:18080/wallpaper'); assert.equal(wp.status, 200); assert.equal(wp.headers.get('content-type'), 'image/png');
+  assert.ok((await call('GET', '/api/state')).j.settings.wallpaperV);
+  assert.equal((await call('DELETE', '/api/admin/wallpaper', null, A)).s, 200); assert.equal((await fetch('http://127.0.0.1:18080/wallpaper')).status, 404);
+  // Calendar import: validation and permissions
+  assert.equal((await call('GET', '/api/admin/feeds')).s, 403);
+  assert.equal((await call('POST', '/api/admin/feeds', { name: 'x', url: 'https://example.com/a.ics' })).s, 403);
+  assert.equal((await call('POST', '/api/admin/feeds', { name: 'x', url: 'http://example.com/a.ics' }, A)).j.key, 'errFeed');
+  assert.equal((await call('POST', '/api/admin/feeds', { name: 'x', url: 'https://127.0.0.1/a.ics' }, A)).j.status !== 'ok', true);
+  // notification diagnostics
+  const dg = (await call('GET', '/api/diag?endpoint=')).j; assert.equal(dg.known, false); assert.ok('reach' in dg);
+  assert.equal((await call('POST', '/api/push/test', { endpoint: 'https://nope.example/x' })).j.key, 'errSub');
+  // Home Assistant settings from the app (not only env vars)
+  assert.equal((await call('GET', '/api/admin/ha')).s, 403);
+  assert.equal((await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:18123', token: 'testtoken' })).s, 403);
+  assert.equal((await call('POST', '/api/admin/ha', { url: 'ftp://x', token: 't' }, A)).j.key, 'errHaUrl');
+  assert.equal((await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:18123', token: 'wrong' }, A)).j.error, 'auth');
+  assert.equal((await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:1', token: 'x' }, A)).j.error, 'unreachable');
+  const tr = (await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:18123', token: 'testtoken' }, A)).j; assert.equal(tr.ok, true); assert.equal(tr.name, 'Test Home');
+  const ents = (await call('POST', '/api/admin/ha/entities', { url: 'http://127.0.0.1:18123', token: 'testtoken' }, A)).j.entities; assert.ok(ents.some(e => e.id === 'light.kitchen'));
+  assert.equal((await call('POST', '/api/admin/ha', { url: 'http://127.0.0.1:18123', token: 'testtoken', entities: ['light.kitchen', 'bad entity'] }, A)).s, 200);
+  const hs = (await call('GET', '/api/admin/ha', null, A)).j; assert.equal(hs.hasToken, true); assert.equal(hs.token, undefined); assert.deepEqual(hs.entities, ['light.kitchen']);
+  assert.equal(JSON.stringify((await call('GET', '/api/state', null, A)).j).includes('testtoken'), false);
+  assert.equal((await call('POST', '/api/ha/trigger', { entity_id: 'light.salon' })).s, 400); // not in the saved list
+  assert.equal((await call('POST', '/api/ha/trigger', { entity_id: 'light.kitchen' })).s, 200);
+  assert.equal((await call('DELETE', '/api/admin/ha', null, A)).s, 200);
+  haLight = 'off';
   // Home Assistant
   const h = (await call('GET', '/api/ha')).j;
   assert.equal(h.enabled, true); assert.equal(h.entities[0].state, 'off');
@@ -71,6 +130,6 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   const used = [...fs.readFileSync(path.join(__dirname, 'public/app.js'), 'utf8').matchAll(/\bt\('(\w+)'/g)].map(m => m[1]);
   for (const k of used) assert.ok(k in I18N.en, 'missing key ' + k);
   const serverKeys = [...fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8').matchAll(/'(err[A-Za-z]+)'/g)].map(m => m[1]);
-  for (const k of serverKeys) assert.ok(k in I18N.en && k in I18N.he, 'missing error key ' + k);
+  for (const k of serverKeys.filter(x => x !== 'error')) assert.ok(k in I18N.en && k in I18N.he, 'missing error key ' + k);
   console.log('All tests passed');
 })().catch(e => { console.error('FAILED', e); process.exitCode = 1; }).finally(() => { srv.kill(); ha.close(); });

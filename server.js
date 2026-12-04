@@ -8,6 +8,8 @@ const crypto = require('node:crypto');
 const { execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const webpush = require('web-push');
+const { parseICS } = require('./lib/ics');
+const { fetchText, normalizeUrl } = require('./lib/safefetch');
 
 const PORT = Number(process.env.PORT || 8080);
 const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);
@@ -18,7 +20,8 @@ try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.accessSync(DATA_DIR, fs.co
 catch (e) { console.error(`FATAL: data folder ${DATA_DIR} is not writable (${e.code}). Check the folder owner (the app runs as uid ${process.getuid && process.getuid()}).`); process.exit(1); }
 
 // ---------- Limits ----------
-const LIMITS = { members: 20, events: 5000, tasks: 2000, shopping: 1000, subs: 100, sse: 100 };
+const LIMITS = { members: 20, events: 5000, tasks: 2000, shopping: 1000, subs: 100, sse: 100, feeds: 5 };
+const WALLPAPER_MAX = 6 * 1024 * 1024;
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true'; // only behind a reverse proxy you control
 
 // ---------- DB ----------
@@ -30,7 +33,10 @@ CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, title TEXT NOT NULL, 
 CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, assignee_id INTEGER, member_id INTEGER, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE IF NOT EXISTS shopping (id INTEGER PRIMARY KEY, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0, member_id INTEGER);
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, created_at INTEGER NOT NULL, member_id INTEGER);
+CREATE TABLE IF NOT EXISTS feeds (id INTEGER PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, last_sync INTEGER, last_status TEXT, last_count INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS ext_events (feed_id INTEGER NOT NULL, uid TEXT, title TEXT NOT NULL, date TEXT NOT NULL, time TEXT);
+CREATE INDEX IF NOT EXISTS ext_date ON ext_events (date);
 CREATE TABLE IF NOT EXISTS subs (endpoint TEXT PRIMARY KEY, member_id INTEGER, data TEXT NOT NULL);
 `);
 try { db.exec("ALTER TABLE subs ADD COLUMN lang TEXT NOT NULL DEFAULT 'en'"); } catch {} // column exists already
@@ -74,6 +80,11 @@ function broadcast(type, payload) {
   for (const res of clients) res.write(msg);
 }
 
+// ---------- Migration (older versions had one shared admin code and no roles) ----------
+const colsOf = t => db.prepare(`PRAGMA table_info(${t})`).all().map(c => c.name);
+if (!colsOf('members').includes('role')) db.exec("ALTER TABLE members ADD COLUMN role TEXT NOT NULL DEFAULT 'member'; ALTER TABLE members ADD COLUMN pin_salt TEXT; ALTER TABLE members ADD COLUMN pin_hash TEXT;");
+if (!colsOf('sessions').includes('member_id')) db.exec('DELETE FROM sessions; ALTER TABLE sessions ADD COLUMN member_id INTEGER;');
+
 // ---------- Settings and admin ----------
 const THEMES = ['light', 'dark', 'sunset', 'ocean', 'forest'];
 const DEFAULTS = { familyName: '', theme: 'light', background: '', accent: '#4f6bff' };
@@ -84,49 +95,125 @@ const getSettings = () => {
 };
 const setSetting = (k, v) => db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(k, v);
 const hashPin = (pin, salt) => crypto.scryptSync(pin, salt, 32).toString('hex');
-function setAdminPin(pin) {
+const ADMIN_ROLES = ['owner', 'admin'];
+const ownerRow = () => db.prepare("SELECT id FROM members WHERE role = 'owner'").get();
+const adminExists = () => !!ownerRow();
+function setMemberPin(id, pin) {
   const salt = crypto.randomBytes(16).toString('hex');
-  setSetting('_adminSalt', salt); setSetting('_adminHash', hashPin(pin, salt));
-  db.prepare('DELETE FROM sessions').run(); // signs out every device
+  db.prepare('UPDATE members SET pin_salt = ?, pin_hash = ? WHERE id = ?').run(salt, hashPin(pin, salt), id);
+  db.prepare('DELETE FROM sessions WHERE member_id = ?').run(id); // signs that person out everywhere
 }
-if (process.env.ADMIN_PIN && !getSettings()._adminHash) setAdminPin(process.env.ADMIN_PIN);
-const adminExists = () => !!getSettings()._adminHash;
+const pinMatches = (salt, hash, pin) => !!(salt && hash) && crypto.timingSafeEqual(Buffer.from(hashPin(String(pin || ''), salt)), Buffer.from(hash));
 const SESSION_MS = 30 * 24 * 3600 * 1000;
-function isAdmin(req) {
-  const t = req.headers['x-admin-token'];
-  if (!t) return false;
-  const row = db.prepare('SELECT created_at FROM sessions WHERE token = ?').get(String(t));
-  return !!row && Date.now() - row.created_at < SESSION_MS;
+function newSession(memberId) {
+  db.prepare('DELETE FROM sessions WHERE created_at < ?').run(Date.now() - SESSION_MS);
+  const token = crypto.randomBytes(24).toString('hex');
+  db.prepare('INSERT INTO sessions (token, created_at, member_id) VALUES (?, ?, ?)').run(token, Date.now(), memberId);
+  return token;
 }
-const needAdmin = req => { if (!isAdmin(req)) throw fail(403, 'errAdmin'); };
-const publicSettings = () => { const x = getSettings(); delete x._adminSalt; delete x._adminHash; return x; };
+// The signed-in admin (owner or promoted admin), decided server-side from the session token, never from anything the client claims.
+function adminMember(req) {
+  const t = req.headers['x-admin-token'];
+  if (!t) return null;
+  const row = db.prepare('SELECT m.id, m.role, s.created_at FROM sessions s JOIN members m ON m.id = s.member_id WHERE s.token = ?').get(String(t));
+  return row && ADMIN_ROLES.includes(row.role) && Date.now() - row.created_at < SESSION_MS ? row : null;
+}
+const isAdmin = req => !!adminMember(req);
+const isOwner = req => { const m = adminMember(req); return !!m && m.role === 'owner'; };
+const needAdmin = req => { const m = adminMember(req); if (!m) throw fail(403, 'errAdmin'); return m; };
+const needOwner = req => { const m = adminMember(req); if (!m) throw fail(403, 'errAdmin'); if (m.role !== 'owner') throw fail(403, 'errOwnerOnly'); return m; };
+const publicSettings = () => { const x = getSettings(); for (const k of Object.keys(x)) if (k.startsWith('_')) delete x[k]; return x; };
+function pinGate(req) { // 5 wrong tries per client, then a 1 minute pause
+  const ip = clientIp(req), f = loginFails.get(ip) || { n: 0, until: 0 };
+  if (Date.now() < f.until) throw fail(429, 'errTries');
+  return { ok: () => loginFails.delete(ip), bad: () => { f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; } loginFails.set(ip, f); throw fail(401, 'errPinWrong'); } };
+}
 const loginFails = new Map();
+if (process.env.ADMIN_PIN && !adminExists() && !getSettings()._adminHash) {
+  const nm = (process.env.ADMIN_NAME || 'Admin').slice(0, 30);
+  db.prepare("INSERT OR IGNORE INTO members (name, color, role) VALUES (?, ?, 'owner')").run(nm, '#4f6bff');
+  const row = db.prepare('SELECT id FROM members WHERE name = ?').get(nm);
+  db.prepare("UPDATE members SET role = 'owner' WHERE id = ?").run(row.id); setMemberPin(row.id, process.env.ADMIN_PIN);
+}
 
 // ---------- Home Assistant (optional) ----------
-const HA_URL = (process.env.HA_URL || '').replace(/\/+$/, '');
-let HA_TOKEN = process.env.HA_TOKEN || '';
-if (!HA_TOKEN && process.env.HA_TOKEN_FILE) { try { HA_TOKEN = fs.readFileSync(process.env.HA_TOKEN_FILE, 'utf8').trim(); } catch {} }
-const HA_ENTITIES = (process.env.HA_ENTITIES || '').split(',').map(x => x.trim()).filter(x => /^[a-z_]+\.[a-z0-9_]+$/.test(x));
-const HA_ON = !!(HA_URL && HA_TOKEN);
+const parseEntities = v => String(v || '').split(',').map(x => x.trim()).filter(x => /^[a-z_]+\.[a-z0-9_]+$/.test(x)).slice(0, 30);
+function haCfg() { // settings saved in the app win; environment variables are the fallback
+  const st = getSettings();
+  if (st._haUrl) return { url: st._haUrl, token: st._haToken || '', entities: parseEntities(st._haEntities), saved: true };
+  let token = process.env.HA_TOKEN || '';
+  if (!token && process.env.HA_TOKEN_FILE) { try { token = fs.readFileSync(process.env.HA_TOKEN_FILE, 'utf8').trim(); } catch {} }
+  return { url: (process.env.HA_URL || '').replace(/\/+$/, ''), token, entities: parseEntities(process.env.HA_ENTITIES), saved: false };
+}
+const haOn = () => { const c = haCfg(); return !!(c.url && c.token); };
+const normHaUrl = u => { const x = new URL(String(u || '').trim()); if (!/^https?:$/.test(x.protocol) || x.username || x.password) throw new Error('bad'); return (x.origin + x.pathname).replace(/\/+$/, ''); };
 const HA_ACTIONS = { light: 'toggle', switch: 'toggle', input_boolean: 'toggle', fan: 'toggle', cover: 'toggle', scene: 'turn_on', script: 'turn_on', button: 'press', lock: null };
-async function haFetch(p, opts = {}) {
-  const r = await fetch(HA_URL + p, { ...opts, headers: { Authorization: 'Bearer ' + HA_TOKEN, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000) });
-  if (!r.ok) throw new Error('HA ' + r.status);
+async function haFetch(p, opts = {}, cfg = haCfg()) {
+  const r = await fetch(cfg.url + p, { ...opts, redirect: 'manual', headers: { Authorization: 'Bearer ' + cfg.token, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(5000) });
+  if (!r.ok) { const e = new Error('HA ' + r.status); e.status = r.status; throw e; }
   return r.json();
 }
 async function haEntities() {
-  return Promise.all(HA_ENTITIES.map(async id => {
+  const cfg = haCfg();
+  return Promise.all(cfg.entities.map(async id => {
     try {
-      const st = await haFetch('/api/states/' + id);
+      const st = await haFetch('/api/states/' + id, {}, cfg);
       return { id, name: (st.attributes && st.attributes.friendly_name) || id, state: st.state, domain: id.split('.')[0], actionable: !!HA_ACTIONS[id.split('.')[0]] };
     } catch { return { id, name: id, state: 'unavailable', domain: id.split('.')[0], actionable: false }; }
   }));
 }
+async function haTest(cfg) {
+  try { const c = await haFetch('/api/config', {}, cfg); return { ok: true, name: c.location_name || '', version: c.version || '' }; }
+  catch (e) { return { ok: false, error: e.status === 401 || e.status === 403 ? 'auth' : e.status ? 'status' : 'unreachable', status: e.status || 0 }; }
+}
+
+// ---------- Calendar feeds (read-only iCal import, e.g. Google Calendar secret address) ----------
+const tzOk = tz => { try { new Intl.DateTimeFormat('en-US', { timeZone: tz }); return true; } catch { return false; } };
+async function syncFeed(f) {
+  let status = 'ok', n = 0;
+  try {
+    const text = await fetchText(f.url);
+    if (!/BEGIN:VCALENDAR/i.test(text)) throw new Error('not an iCal feed');
+    const now = Date.now(), tz = getSettings().timezone || '';
+    const rows = parseICS(text, { from: new Date(now - 2 * 864e5), to: new Date(now + 400 * 864e5), forceTz: tz && tzOk(tz) ? tz : null, defaultTz: 'UTC', max: 3000 });
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM ext_events WHERE feed_id = ?').run(f.id);
+      const ins = db.prepare('INSERT INTO ext_events (feed_id, uid, title, date, time) VALUES (?, ?, ?, ?, ?)');
+      for (const r of rows) ins.run(f.id, r.uid || null, r.title, r.date, r.time);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    n = rows.length;
+  } catch (e) { status = 'error: ' + String(e.message || e).replace(/https?:\/\/\S+/g, '').slice(0, 120); }
+  db.prepare('UPDATE feeds SET last_sync = ?, last_status = ?, last_count = ? WHERE id = ?').run(Date.now(), status, n, f.id);
+  broadcast('change');
+  return { status, count: n };
+}
+async function syncAllFeeds() { for (const f of db.prepare('SELECT * FROM feeds').all()) await syncFeed(f); }
+setTimeout(() => syncAllFeeds().catch(() => {}), 5000).unref();
+setInterval(() => syncAllFeeds().catch(() => {}), 20 * 60 * 1000).unref();
+const feedView = f => { let host = ''; try { host = new URL(f.url).hostname; } catch {} return { id: f.id, name: f.name, host, last_sync: f.last_sync, status: f.last_status, count: f.last_count }; };
+
+// ---------- Push diagnostics ----------
+let reachCache = { at: 0, v: null };
+async function pushReach() {
+  if (Date.now() - reachCache.at < 60000 && reachCache.v) return reachCache.v;
+  const t0 = Date.now(); let v;
+  try { const r = await fetch('https://fcm.googleapis.com/', { method: 'HEAD', signal: AbortSignal.timeout(5000) }); v = { ok: true, ms: Date.now() - t0, status: r.status }; }
+  catch (e) { v = { ok: false, error: String((e.cause && e.cause.code) || e.name || 'error') }; }
+  reachCache = { at: Date.now(), v }; return v;
+}
+const lastTest = new Map();
 
 // ---------- API ----------
 const q = {
-  members: () => db.prepare('SELECT id, name, color FROM members ORDER BY id').all(),
-  events: () => db.prepare('SELECT * FROM events ORDER BY date, COALESCE(time, \'\'), id').all(),
+  members: () => db.prepare('SELECT id, name, color, role FROM members ORDER BY id').all(),
+  events: () => {
+    const own = db.prepare('SELECT * FROM events').all();
+    const ext = db.prepare('SELECT e.rowid AS id, e.title, e.date, e.time, f.name AS source FROM ext_events e JOIN feeds f ON f.id = e.feed_id').all()
+      .map(x => ({ ...x, id: null, ext: 1, notes: null, member_id: null }));
+    return own.concat(ext).sort((a, b) => (a.date + (a.time || '')).localeCompare(b.date + (b.time || '')) || (a.id || 0) - (b.id || 0));
+  },
   tasks: () => db.prepare('SELECT * FROM tasks ORDER BY done, id DESC').all(),
 };
 const clean = (s, max) => String(s ?? '').trim().slice(0, max);
@@ -154,21 +241,39 @@ async function api(req, body, url) {
   let r;
   if (m === 'GET' && p === '/api/state') return { members: q.members(), events: q.events(), tasks: q.tasks(),
     shopping: db.prepare('SELECT * FROM shopping ORDER BY done, id DESC').all(),
-    settings: publicSettings(), ha: HA_ON, adminExists: adminExists(), isAdmin: isAdmin(req) };
+    settings: publicSettings(), ha: haOn(), adminExists: adminExists(), isAdmin: isAdmin(req), isOwner: isOwner(req), adminId: (adminMember(req) || {}).id || null };
   if (m === 'GET' && p === '/api/ha') {
-    if (!HA_ON) return { enabled: false };
+    if (!haOn()) return { enabled: false };
     return { enabled: true, entities: await haEntities() };
   }
   if (m === 'POST' && p === '/api/ha/trigger') {
-    if (!HA_ON) throw fail(404, 'errHaOff');
-    const id = String(body.entity_id || ''), dom = id.split('.')[0], svc = HA_ACTIONS[dom];
-    if (!HA_ENTITIES.includes(id) || !svc) throw fail(400, 'errHaEntity'); // only what is listed in HA_ENTITIES
+    if (!haOn()) throw fail(404, 'errHaOff');
+    const cfg = haCfg(), id = String(body.entity_id || ''), dom = id.split('.')[0], svc = HA_ACTIONS[dom];
+    if (!cfg.entities.includes(id) || !svc) throw fail(400, 'errHaEntity'); // only what is listed in HA_ENTITIES
     const service = svc === 'toggle' ? ['homeassistant', 'toggle'] : [dom, svc];
     try { await haFetch(`/api/services/${service[0]}/${service[1]}`, { method: 'POST', body: JSON.stringify({ entity_id: id }) }); }
     catch (e) { throw fail(502, 'errHaDown'); }
     broadcast('ha'); return { ok: true };
   }
   if (m === 'GET' && p === '/api/vapid') return { publicKey: vapid.publicKey };
+  if (m === 'GET' && p === '/api/diag') {
+    const ep = clean(url.searchParams.get('endpoint'), 600);
+    return { subs: count('subs'), known: !!(ep && db.prepare('SELECT 1 FROM subs WHERE endpoint = ?').get(ep)), reach: await pushReach(), vapidSubject: process.env.VAPID_SUBJECT || 'mailto:family@example.com' };
+  }
+  if (m === 'POST' && p === '/api/push/test') {
+    const ep = clean(body.endpoint, 600), s = db.prepare('SELECT data, lang FROM subs WHERE endpoint = ?').get(ep);
+    if (!s) throw fail(404, 'errSub');
+    if (Date.now() - (lastTest.get(ep) || 0) < 3000) throw fail(429, 'errSent');
+    lastTest.set(ep, Date.now());
+    const L = LANG_TEXT[s.lang] || LANG_TEXT.en;
+    try {
+      await webpush.sendNotification(JSON.parse(s.data), JSON.stringify({ title: 'Family Hub', body: s.lang === 'he' ? 'בדיקת התראות: זה עובד!' : 'Notification test: it works!', lang: s.lang, dir: L.dir, test: true }), { TTL: 60, urgency: 'high' });
+      return { ok: true };
+    } catch (e) {
+      if (e.statusCode === 404 || e.statusCode === 410) db.prepare('DELETE FROM subs WHERE endpoint = ?').run(ep);
+      return { ok: false, status: e.statusCode || 0, detail: String(e.body || e.message || '').slice(0, 200) };
+    }
+  }
   if (m === 'GET' && p === '/api/health') return { ok: true };
   if (m === 'POST' && p === '/api/members') {
     full('members', 'members');
@@ -180,7 +285,10 @@ async function api(req, body, url) {
     broadcast('change'); return { id: Number(r.lastInsertRowid) };
   }
   if (m === 'DELETE' && (r = p.match(/^\/api\/members\/(\d+)$/))) {
-    needAdmin(req);
+    const who = needAdmin(req), target = db.prepare('SELECT role FROM members WHERE id = ?').get(r[1]);
+    if (target && target.role === 'owner') throw fail(403, 'errOwner');
+    if (target && target.role === 'admin' && who.role !== 'owner') throw fail(403, 'errOwnerOnly');
+    db.prepare('DELETE FROM sessions WHERE member_id = ?').run(r[1]);
     db.prepare('DELETE FROM members WHERE id = ?').run(r[1]);
     db.prepare('DELETE FROM subs WHERE member_id = ?').run(r[1]);
     broadcast('change'); return { ok: true };
@@ -228,41 +336,114 @@ async function api(req, body, url) {
     db.prepare('DELETE FROM shopping WHERE done = 1').run(); broadcast('change'); return { ok: true };
   }
   // --- admin ---
-  if (m === 'POST' && p === '/api/admin/setup') {
+  if (m === 'POST' && p === '/api/admin/setup') { // creates the one owner; only possible while there is none
     if (adminExists()) throw fail(409, 'errAdminExists');
     const pin = clean(body.pin, 64);
     if (pin.length < 6) throw fail(400, 'errPinShort');
-    setAdminPin(pin);
-    const token = crypto.randomBytes(24).toString('hex');
-    db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
-    broadcast('change'); return { token };
+    const gate = pinGate(req), st = getSettings();
+    if (st._adminHash && !pinMatches(st._adminSalt, st._adminHash, pin)) gate.bad(); // upgrade from the old shared code: prove you know it
+    let id = Number(body.member_id) || 0;
+    if (id) { if (!db.prepare('SELECT 1 FROM members WHERE id = ?').get(id)) throw fail(404, 'errNotFound'); }
+    else {
+      full('members', 'members');
+      const name = clean(body.name, 30); if (!name) throw fail(400, 'errName');
+      try { id = Number(db.prepare('INSERT INTO members (name, color) VALUES (?, ?)').run(name, COLORS[q.members().length % COLORS.length]).lastInsertRowid); }
+      catch { throw fail(409, 'errNameTaken'); }
+    }
+    db.prepare("UPDATE members SET role = 'owner' WHERE id = ?").run(id); setMemberPin(id, pin);
+    db.prepare("DELETE FROM settings WHERE key IN ('_adminSalt', '_adminHash')").run(); gate.ok();
+    broadcast('change'); return { token: newSession(id) };
   }
-  if (m === 'POST' && p === '/api/admin/login') {
-    const ip = clientIp(req), f = loginFails.get(ip) || { n: 0, until: 0 };
-    if (Date.now() < f.until) throw fail(429, 'errTries');
-    const st = getSettings();
-    const ok = st._adminHash && crypto.timingSafeEqual(Buffer.from(hashPin(String(body.pin || ''), st._adminSalt)), Buffer.from(st._adminHash));
-    if (!ok) { f.n++; if (f.n >= 5) { f.n = 0; f.until = Date.now() + 60000; } loginFails.set(ip, f); throw fail(401, 'errPinWrong'); }
-    loginFails.delete(ip);
-    db.prepare('DELETE FROM sessions WHERE created_at < ?').run(Date.now() - SESSION_MS);
-    const token = crypto.randomBytes(24).toString('hex');
-    db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
-    return { token };
+  if (m === 'POST' && p === '/api/admin/login') { // a specific member plus their own code; only owner/admin members can ever succeed
+    const gate = pinGate(req), row = db.prepare('SELECT id, role, pin_salt, pin_hash FROM members WHERE id = ?').get(Number(body.member_id) || 0);
+    if (!row || !ADMIN_ROLES.includes(row.role) || !pinMatches(row.pin_salt, row.pin_hash, body.pin)) gate.bad();
+    gate.ok(); return { token: newSession(row.id) };
   }
   if (m === 'POST' && p === '/api/admin/logout') {
     db.prepare('DELETE FROM sessions WHERE token = ?').run(String(req.headers['x-admin-token'] || '')); return { ok: true };
   }
-  if (m === 'POST' && p === '/api/admin/pin') {
-    needAdmin(req);
-    const pin = clean(body.pin, 64);
+  if (m === 'POST' && p === '/api/admin/pin') { // changes the signed-in admin's own code
+    const who = needAdmin(req), pin = clean(body.pin, 64);
     if (pin.length < 6) throw fail(400, 'errPinShort');
-    setAdminPin(pin);
-    const token = crypto.randomBytes(24).toString('hex');
-    db.prepare('INSERT INTO sessions VALUES (?, ?)').run(token, Date.now());
-    return { token };
+    setMemberPin(who.id, pin); return { token: newSession(who.id) };
+  }
+  if (m === 'POST' && (r = p.match(/^\/api\/admin\/members\/(\d+)\/role$/))) { // owner only: promote, demote, or reset an admin's code
+    needOwner(req);
+    const target = db.prepare('SELECT id, role FROM members WHERE id = ?').get(r[1]);
+    if (!target) throw fail(404, 'errNotFound');
+    if (target.role === 'owner') throw fail(403, 'errOwner');
+    if (body.role === 'admin') {
+      const pin = clean(body.pin, 64);
+      if (pin.length < 6) throw fail(400, 'errPinShort');
+      db.prepare("UPDATE members SET role = 'admin' WHERE id = ?").run(target.id); setMemberPin(target.id, pin);
+    } else if (body.role === 'member') {
+      db.prepare("UPDATE members SET role = 'member', pin_salt = NULL, pin_hash = NULL WHERE id = ?").run(target.id);
+      db.prepare('DELETE FROM sessions WHERE member_id = ?').run(target.id);
+    } else throw fail(400, 'errGeneric');
+    broadcast('change'); return { ok: true };
+  }
+  if (m === 'DELETE' && p === '/api/admin/wallpaper') {
+    needAdmin(req); try { fs.unlinkSync(path.join(DATA_DIR, 'wallpaper.bin')); } catch {}
+    db.prepare("DELETE FROM settings WHERE key IN ('wallpaperV', '_wpType')").run(); broadcast('change'); return { ok: true };
+  }
+  // --- Home Assistant settings (URL and token are entered in the app and stay on the server) ---
+  if (m === 'GET' && p === '/api/admin/ha') {
+    needAdmin(req); const c = haCfg();
+    return { url: c.url, hasToken: !!c.token, entities: c.entities, saved: c.saved, fromEnv: !c.saved && !!c.url };
+  }
+  if (m === 'POST' && p === '/api/admin/ha') {
+    needAdmin(req); const st = getSettings();
+    let url; try { url = normHaUrl(body.url); } catch { throw fail(400, 'errHaUrl'); }
+    const token = clean(body.token, 600) || st._haToken || haCfg().token;
+    if (!token) throw fail(400, 'errHaToken');
+    const ents = Array.isArray(body.entities) ? parseEntities(body.entities.join(',')) : parseEntities(st._haEntities);
+    setSetting('_haUrl', url); setSetting('_haToken', token); setSetting('_haEntities', ents.join(','));
+    broadcast('change'); return { ok: true };
+  }
+  if (m === 'DELETE' && p === '/api/admin/ha') {
+    needAdmin(req); db.prepare("DELETE FROM settings WHERE key IN ('_haUrl', '_haToken', '_haEntities')").run(); broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && p === '/api/admin/ha/test') {
+    needAdmin(req); const c = haCfg();
+    let url; try { url = body.url ? normHaUrl(body.url) : c.url; } catch { throw fail(400, 'errHaUrl'); }
+    const token = clean(body.token, 600) || c.token;
+    if (!url) throw fail(400, 'errHaUrl'); if (!token) throw fail(400, 'errHaToken');
+    return haTest({ url, token });
+  }
+  if (m === 'POST' && p === '/api/admin/ha/entities') { // lists what can be picked, using the form values or what is saved
+    needAdmin(req); const c = haCfg();
+    let url; try { url = body.url ? normHaUrl(body.url) : c.url; } catch { throw fail(400, 'errHaUrl'); }
+    const token = clean(body.token, 600) || c.token;
+    if (!url || !token) throw fail(400, 'errHaToken');
+    try {
+      const all = await haFetch('/api/states', {}, { url, token });
+      const ok = new Set([...Object.keys(HA_ACTIONS), 'sensor', 'binary_sensor', 'climate']);
+      return { entities: all.filter(x => ok.has(String(x.entity_id).split('.')[0])).slice(0, 400).map(x => ({ id: x.entity_id, name: (x.attributes && x.attributes.friendly_name) || x.entity_id, domain: x.entity_id.split('.')[0] })) };
+    } catch { throw fail(502, 'errHaDown'); }
+  }
+  if (m === 'GET' && p === '/api/admin/feeds') { needAdmin(req); return { feeds: db.prepare('SELECT * FROM feeds ORDER BY id').all().map(feedView) }; }
+  if (m === 'POST' && p === '/api/admin/feeds') {
+    needAdmin(req); full('feeds', 'feeds');
+    const name = clean(body.name, 40); let u;
+    try { u = normalizeUrl(body.url); } catch { throw fail(400, 'errFeed'); }
+    if (!name) throw fail(400, 'errName');
+    r = db.prepare('INSERT INTO feeds (name, url) VALUES (?, ?)').run(name, u);
+    const f = db.prepare('SELECT * FROM feeds WHERE id = ?').get(Number(r.lastInsertRowid));
+    const res = await syncFeed(f);
+    return { id: f.id, ...res };
+  }
+  if (m === 'DELETE' && (r = p.match(/^\/api\/admin\/feeds\/(\d+)$/))) {
+    needAdmin(req); db.prepare('DELETE FROM ext_events WHERE feed_id = ?').run(r[1]); db.prepare('DELETE FROM feeds WHERE id = ?').run(r[1]);
+    broadcast('change'); return { ok: true };
+  }
+  if (m === 'POST' && (r = p.match(/^\/api\/admin\/feeds\/(\d+)\/sync$/))) {
+    needAdmin(req); const f = db.prepare('SELECT * FROM feeds WHERE id = ?').get(r[1]);
+    if (!f) throw fail(404, 'errNotFound');
+    return syncFeed(f);
   }
   if (m === 'POST' && p === '/api/admin/settings') {
     needAdmin(req);
+    if ('timezone' in body) { const z = clean(body.timezone, 60); if (z && !tzOk(z)) throw fail(400, 'errGeneric'); setSetting('timezone', z); syncAllFeeds().catch(() => {}); }
     if ('theme' in body) { if (!THEMES.includes(body.theme)) throw fail(400, 'errTheme'); setSetting('theme', body.theme); }
     if ('familyName' in body) setSetting('familyName', clean(body.familyName, 40) || DEFAULTS.familyName);
     if ('accent' in body) { if (!/^#[0-9a-fA-F]{6}$/.test(body.accent)) throw fail(400, 'errColor'); setSetting('accent', body.accent); }
@@ -349,6 +530,23 @@ function handler(req, res) {
     req.on('close', () => { clients.delete(res); clearInterval(ka); });
     return;
   }
+  if (req.method === 'PUT' && url.pathname === '/api/admin/wallpaper') { // raw image bytes; type is checked from the file itself, not from the header
+    if (limited(req, 'w', 120)) return send(429, { key: 'errTooMany' });
+    if (!isAdmin(req)) return send(403, { key: 'errAdmin' });
+    const chunks = []; let size = 0, big = false;
+    req.on('data', c => { size += c.length; if (size > WALLPAPER_MAX) { if (!big) { big = true; send(413, { key: 'errTooBig' }); req.destroy(); } } else chunks.push(c); });
+    req.on('end', () => {
+      if (big) return;
+      const b = Buffer.concat(chunks);
+      const type = b.length > 12 && b[0] === 0x89 && b.slice(1, 4).toString() === 'PNG' ? 'image/png'
+        : b.length > 12 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? 'image/jpeg'
+        : b.length > 12 && b.slice(0, 4).toString() === 'RIFF' && b.slice(8, 12).toString() === 'WEBP' ? 'image/webp' : null;
+      if (!type) return send(400, { key: 'errImage' });
+      fs.writeFileSync(path.join(DATA_DIR, 'wallpaper.tmp'), b); fs.renameSync(path.join(DATA_DIR, 'wallpaper.tmp'), path.join(DATA_DIR, 'wallpaper.bin'));
+      setSetting('_wpType', type); setSetting('wallpaperV', String(Date.now())); broadcast('change'); send(200, { ok: true });
+    });
+    return;
+  }
   if (url.pathname.startsWith('/api/')) {
     const write = req.method !== 'GET';
     if (limited(req, write ? 'w' : 'r', write ? 120 : 600)) return send(429, { key: 'errTooMany' });
@@ -368,6 +566,12 @@ function handler(req, res) {
       }
     });
     return;
+  }
+  if (req.method === 'GET' && url.pathname === '/wallpaper') {
+    const st = getSettings(), f = path.join(DATA_DIR, 'wallpaper.bin');
+    if (!st._wpType || !fs.existsSync(f)) { head(404, {}); return res.end('404'); }
+    head(200, { 'Content-Type': st._wpType, 'Cache-Control': 'public, max-age=31536000, immutable', 'Content-Security-Policy': "default-src 'none'; sandbox" });
+    return fs.createReadStream(f).pipe(res);
   }
   if (req.method === 'GET' && url.pathname === '/ca.crt' && caPath) {
     head(200, { 'Content-Type': 'application/x-x509-ca-cert', 'Content-Disposition': 'attachment; filename="family-hub-ca.crt"' });

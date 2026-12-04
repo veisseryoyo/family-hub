@@ -71,6 +71,7 @@ const loc = () => I18N[LANG]._locale;
 
 async function load() {
   S = await (await fetch('/api/state', { headers: { 'X-Admin-Token': adminToken() } })).json();
+  if (S.isAdmin && S.adminId !== me) { S.isAdmin = false; S.isOwner = false; } // the saved admin sign-in belongs to one member; someone else on this device is not an admin
   if (!S.isAdmin && adminToken()) localStorage.removeItem('adminToken');
   if (me && !memberById(me)) { me = null; delete localStorage.me; }
   if (tab === 'ha' && !S.ha) tab = 'home';
@@ -83,6 +84,8 @@ function applyTheme() {
   const bg = s.background;
   let img = 'none';
   if (bg) { const c = bg.split(','); img = `linear-gradient(160deg, ${c[0]}, ${c[1] || c[0]})`; }
+  if (s.wallpaperV) img = `url(/wallpaper?v=${s.wallpaperV}) center / cover no-repeat`;
+  document.body.classList.toggle('wp', !!s.wallpaperV);
   r.setProperty('--bgimg', img);
   document.title = fam();
   document.querySelector('meta[name=theme-color]').content = s.accent || '#4f6bff';
@@ -95,7 +98,7 @@ function renderChrome() {
   $('#top').replaceChildren(
     el('div', { class: 'hello' }, el('div', { class: 'sub' }, m ? date : ''), el('h1', {}, m ? `${greet}, ${m.name}` : fam())),
     el('button', { class: 'langbtn', 'aria-label': t('language'), title: t('language'), onclick: () => { setLang(LANGS[(LANGS.indexOf(LANG) + 1) % LANGS.length]); applyTheme(); render(); } }, LANGS.filter(l => l !== LANG).map(l => I18N[l]._short)[0]),
-    m ? el('button', { 'aria-label': t('switchUser'), onclick: () => { me = null; delete localStorage.me; render(); } }, avatar(m)) : null);
+    m ? el('button', { 'aria-label': t('switchUser'), onclick: () => { api('POST', '/api/admin/logout').catch(() => {}); localStorage.removeItem('adminToken'); me = null; delete localStorage.me; load(); } }, avatar(m)) : null);
   const nav = $('#tabs');
   nav.hidden = !m;
   nav.setAttribute('aria-label', t('navLabel'));
@@ -108,7 +111,7 @@ function render() {
   view.replaceChildren();
   view.style.animation = 'none'; void view.offsetWidth; view.style.animation = '';
   if (!meObj()) return renderWho();
-  ({ home: renderHome, cal: renderCal, tasks: renderTasks, shop: renderShop, ha: renderHA, settings: renderSettings })[tab]();
+  ({ home: renderHome, cal: renderCal, tasks: renderTasks, shop: renderShop, ha: renderHA, settings: renderSettings, diag: renderDiag })[tab]();
 }
 
 function renderWho() {
@@ -136,6 +139,7 @@ function renderHome() {
   view.append(
     el('button', { class: 'dinner', onclick: callDinner }, el('span', { class: 'ico' }, icon('utensils')), el('span', {}, el('b', {}, t('dinnerBtn')), el('span', { class: 's' }, t('dinnerSub')))),
     notifCard(),
+    el('button', { class: 'btn ghost block', style: 'margin-bottom:14px', onclick: () => { tab = 'diag'; render(); } }, icon('bell'), t('diagOpen')),
     el('div', { class: 'stats' }, stat(todayEv, t('statToday'), 'cal', 'cal'), stat(openTasks, t('statTasks'), 'tasks', 'tasks'), stat(openShop, t('statShop'), 'cart', 'shop')),
     el('div', { class: 'card' }, el('h2', {}, icon('cal'), t('upcoming')), upcoming(4)),
     el('div', { class: 'card' }, el('h2', {}, icon('tasks'), t('openTasks')), openList(S.tasks, 'tasks', 4)));
@@ -160,8 +164,8 @@ function eventRow(e, deletable) {
   const m = memberById(e.member_id), dt = new Date(e.date + 'T12:00:00');
   return el('div', { class: 'ev' },
     el('div', { class: 'badge' }, el('b', {}, String(dt.getDate())), el('s', {}, dt.toLocaleDateString(loc(), { month: 'short' }))),
-    el('div', { class: 't' }, e.title, el('small', {}, e.time || t('allDay'), m ? el('span', { class: 'tag' }, el('i', { style: 'background:' + m.color }), m.name) : null)),
-    deletable ? el('button', { class: 'x', 'aria-label': t('delete'), onclick: async () => { if (await ask(t('deleteEvent'), e.title, t('delete'), true)) api('DELETE', '/api/events/' + e.id); } }, icon('trash')) : null);
+    el('div', { class: 't' }, e.title, el('small', {}, e.time || t('allDay'), e.ext ? el('span', { class: 'tag' }, el('i', { style: 'background:var(--muted)' }), e.source) : m ? el('span', { class: 'tag' }, el('i', { style: 'background:' + m.color }), m.name) : null)),
+    deletable && !e.ext ? el('button', { class: 'x', 'aria-label': t('delete'), onclick: async () => { if (await ask(t('deleteEvent'), e.title, t('delete'), true)) api('DELETE', '/api/events/' + e.id); } }, icon('trash')) : null);
 }
 function upcoming(n) {
   const today = localISO(), ev = S.events.filter(e => e.date >= today).slice(0, n);
@@ -231,15 +235,18 @@ const THEMES = { light: ['thLight', '#f3f4f8', '#fff'], dark: ['thDark', '#0b0d1
 const BACKGROUNDS = [['', 'bgNone'], ['#ffd6a5,#ffadad', 'bgSunset'], ['#a0c4ff,#bdb2ff', 'bgViolet'], ['#caffbf,#9bf6ff', 'bgMint'], ['#2c3e50,#4ca1af', 'bgDeep'], ['#fdfcfb,#e2d1c3', 'bgSand']];
 const ACCENTS = ['#4f6bff', '#7c5cff', '#e8365d', '#ff7a3d', '#16a870', '#0ea5c6'];
 function renderSettings() {
+  const mm = meObj();
   if (!S.adminExists) {
-    const pin = el('input', { type: 'password', placeholder: t('adminPin'), minLength: 6, required: true });
-    return view.append(el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/setup', { pin: pin.value }); localStorage.adminToken = r.token; await load(); } },
-      empty('lock', t('createAdmin'), t('createAdminText')), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, t('create')))));
+    const pin = el('input', { type: 'password', placeholder: t('adminPin'), minLength: 6, required: true, autocomplete: 'new-password' });
+    return view.append(el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/setup', { member_id: me, pin: pin.value }); localStorage.adminToken = r.token; await load(); } },
+      empty('lock', t('createAdmin'), t('createAdminText')), el('p', { class: 'muted', style: 'margin:0 0 6px' }, t('setupWho', mm ? mm.name : '')), el('div', { class: 'addbar', style: 'margin-top:10px' }, pin, el('button', { class: 'btn' }, t('create')))));
   }
   if (!S.isAdmin) {
-    const pin = el('input', { type: 'password', placeholder: t('adminCode'), required: true });
-    return view.append(el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/login', { pin: pin.value }); localStorage.adminToken = r.token; await load(); } },
-      empty('lock', t('adminArea'), t('adminOnly')), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, t('signIn')))));
+    const owner = S.members.find(x => x.role === 'owner');
+    if (!mm || !['owner', 'admin'].includes(mm.role)) return view.append(el('div', { class: 'card' }, empty('lock', t('adminArea'), t('notAdmin', owner ? owner.name : ''))));
+    const pin = el('input', { type: 'password', placeholder: t('adminCode'), required: true, autocomplete: 'current-password' });
+    return view.append(el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/login', { member_id: mm.id, pin: pin.value }); localStorage.adminToken = r.token; await load(); } },
+      empty('lock', t('adminArea'), t('signInAs', mm.name)), el('div', { class: 'addbar' }, pin, el('button', { class: 'btn' }, t('signIn')))));
   }
   const set = (k, v) => api('POST', '/api/admin/settings', { [k]: v });
   const nm = el('input', { value: S.settings.familyName, placeholder: t('ourFamily'), maxLength: 40 });
@@ -256,29 +263,197 @@ function renderSettings() {
       el('div', { class: 'dots' }, BACKGROUNDS.map(([v, n]) => el('button', { class: 'dotbtn' + ((cur.background || '') === v ? ' on' : ''), title: t(n), 'aria-label': t(n), style: 'background:' + (v ? `linear-gradient(160deg,${v.split(',')[0]},${v.split(',')[1]})` : 'var(--card2)'), onclick: () => set('background', v) }))),
       el('h2', { style: 'margin-top:18px' }, t('accent')),
       el('div', { class: 'dots' }, ACCENTS.map(c => el('button', { class: 'dotbtn' + (cur.accent === c ? ' on' : ''), 'aria-label': c, style: 'background:' + c, onclick: () => set('accent', c) }, cur.accent === c ? icon('check') : null)))),
-    el('div', { class: 'sec' }, t('secFamily')),
-    el('div', { class: 'card' }, S.members.map(m => el('div', { class: 'item' }, avatar(m, 'sm'), el('div', { class: 't' }, m.name),
-      el('button', { class: 'x', 'aria-label': t('remove'), onclick: async () => { if (await ask(t('removeAsk', m.name), t('removeText'), t('remove'), true)) api('DELETE', '/api/members/' + m.id); } }, icon('trash')))),
+    el('div', { class: 'sec' }, t('secWall')),
+    wallpaperCard(),
+    el('div', { class: 'sec' }, t('secRoles')),
+    el('div', { class: 'card' }, S.isOwner ? el('p', { class: 'muted', style: 'margin:0 0 8px' }, t('rolesHelp')) : null,
+      S.members.map(m => {
+        const roleName = { owner: 'roleOwner', admin: 'roleAdmin', member: 'roleMember' }[m.role] || 'roleMember';
+        const canDelete = m.role === 'member' || (m.role === 'admin' && S.isOwner);
+        const acts = [
+          S.isOwner && m.role === 'member' ? el('button', { class: 'btn ghost', onclick: () => setAdmin(m) }, t('makeAdmin')) : null,
+          S.isOwner && m.role === 'admin' ? el('button', { class: 'btn ghost', onclick: () => setAdmin(m) }, t('resetCode')) : null,
+          S.isOwner && m.role === 'admin' ? el('button', { class: 'btn ghost', onclick: async () => { if (await ask(t('demoteAsk', m.name), t('demoteText'), t('removeAdmin'), true)) { await api('POST', `/api/admin/members/${m.id}/role`, { role: 'member' }); await load(); } } }, t('removeAdmin')) : null].filter(Boolean);
+        return el('div', { class: 'item', style: 'flex-wrap:wrap' }, avatar(m, 'sm'), el('div', { class: 't' }, m.name, el('small', {}, t(roleName))),
+          canDelete ? el('button', { class: 'x', 'aria-label': t('remove'), onclick: async () => { if (await ask(t('removeAsk', m.name), t('removeText'), t('remove'), true)) api('DELETE', '/api/members/' + m.id); } }, icon('trash')) : null,
+          acts.length ? el('div', { style: 'flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap;padding-inline-start:44px' }, acts) : null);
+      }),
       el('div', { style: 'margin-top:12px' }, addMemberForm(t('add'), false))),
+    el('div', { class: 'sec' }, t('secHA')),
+    haCard(),
+    el('div', { class: 'sec' }, t('secFeeds')),
+    feedsCard(),
     el('div', { class: 'sec' }, t('secSecurity')),
     el('form', { class: 'card', onsubmit: async e => { e.preventDefault(); const r = await api('POST', '/api/admin/pin', { pin: np.value }); localStorage.adminToken = r.token; np.value = ''; toast(t('pinChanged')); } },
       el('div', { class: 'addbar', style: 'margin:0' }, np, el('button', { class: 'btn' }, t('changePin')))),
     el('button', { class: 'btn ghost block', onclick: async () => { await api('POST', '/api/admin/logout'); localStorage.removeItem('adminToken'); await load(); } }, t('exitAdmin')));
 }
 
+
+
+// ---- Admin roles ----
+function askPin(title, text) {
+  return new Promise(res => {
+    const sh = $('#sheet'), pin = el('input', { type: 'password', minLength: 6, required: true, autocomplete: 'new-password', placeholder: t('adminPin') });
+    const done = v => { sh.hidden = true; sh.replaceChildren(); res(v); };
+    sh.hidden = false; sh.onclick = e => { if (e.target === sh) done(null); };
+    sh.replaceChildren(el('form', { class: 'sheet', onsubmit: e => { e.preventDefault(); done(pin.value); } }, el('h3', {}, title), el('p', {}, text), pin,
+      el('div', { class: 'row', style: 'margin-top:12px' }, el('button', { type: 'button', class: 'btn ghost', onclick: () => done(null) }, t('cancel')), el('button', { class: 'btn' }, t('ok')))));
+    pin.focus();
+  });
+}
+async function setAdmin(m) {
+  const pin = await askPin(t('promoteTitle', m.name), t('promoteText'));
+  if (pin) { await api('POST', `/api/admin/members/${m.id}/role`, { role: 'admin', pin }); toast(t('saved')); await load(); }
+}
+
+// ---- Wallpaper (admin) ----
+async function shrink(file) {
+  const bmp = await createImageBitmap(file), k = Math.min(1, 1920 / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas'); c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error('x')), 'image/jpeg', 0.85));
+}
+function wallpaperCard() {
+  const inp = el('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true });
+  inp.onchange = async () => {
+    const f = inp.files[0]; if (!f) return;
+    try {
+      const blob = await shrink(f);
+      const r = await fetch('/api/admin/wallpaper', { method: 'PUT', headers: { 'Content-Type': 'image/jpeg', 'X-Admin-Token': adminToken() }, body: blob });
+      if (!r.ok) { const j = await r.json().catch(() => ({})); throw new Error(j.key || 'errImage'); }
+      toast(t('wpDone')); await load();
+    } catch (e) { toast(t(/^err/.test(e.message) ? e.message : 'errImage')); }
+  };
+  return el('div', { class: 'card' }, el('p', { class: 'muted', style: 'margin:0 0 12px' }, t('wpHelp')),
+    el('div', { class: 'row', style: 'gap:8px' }, inp, el('button', { class: 'btn', onclick: () => inp.click() }, t('wpChoose')),
+      S.settings.wallpaperV ? el('button', { class: 'btn ghost', onclick: async () => { await api('DELETE', '/api/admin/wallpaper'); await load(); } }, t('wpRemove')) : null));
+}
+
+// ---- Home Assistant settings (admin) ----
+function haCard() {
+  const box = el('div', { class: 'card' }, el('p', { class: 'muted', style: 'margin:0 0 12px' }, t('haHelp')));
+  const url = el('input', { placeholder: t('haUrl'), maxLength: 300, autocomplete: 'off', inputMode: 'url' });
+  const tok = el('input', { type: 'password', placeholder: t('haTok'), maxLength: 600, autocomplete: 'off' });
+  const msg = el('p', { class: 'muted', style: 'margin:10px 0 0' }), picker = el('div');
+  const chosen = new Set(); let known = [];
+  const draw = () => {
+    const list = [...known, ...[...chosen].filter(id => !known.some(k => k.id === id)).map(id => ({ id, name: id }))];
+    picker.replaceChildren(...(list.length ? [el('h2', { style: 'margin-top:14px' }, t('haPick')), ...list.map(e => el('label', { class: 'item', style: 'cursor:pointer' },
+      el('input', { type: 'checkbox', checked: chosen.has(e.id), onchange: ev => { ev.target.checked ? chosen.add(e.id) : chosen.delete(e.id); } }), el('div', { class: 't' }, e.name, el('small', {}, e.id))))] : []));
+  };
+  const form = () => ({ url: url.value.trim(), token: tok.value.trim() });
+  const guard = async (fn) => { msg.textContent = '…'; try { await fn(); } catch { msg.textContent = ''; } };
+  api('GET', '/api/admin/ha').then(c => {
+    url.value = c.url || ''; if (c.hasToken) tok.placeholder = t('haTokKeep'); c.entities.forEach(id => chosen.add(id)); draw();
+    if (c.fromEnv) msg.textContent = t('haEnv');
+    box.append(c.saved ? el('button', { class: 'btn ghost block', style: 'margin-top:10px', onclick: async () => { if (await ask(t('haDiscAsk'), t('haDiscText'), t('haDisc'), true)) { await api('DELETE', '/api/admin/ha'); await load(); } } }, t('haDisc')) : null);
+  }).catch(() => {});
+  box.append(el('div', { class: 'stack' }, url, tok,
+    el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+      el('button', { class: 'btn ghost', onclick: () => guard(async () => {
+        const r = await api('POST', '/api/admin/ha/test', form());
+        msg.textContent = r.ok ? t('haTestOk', r.name, r.version) : (r.error === 'auth' ? t('haTestAuth') : r.error === 'status' ? t('haTestStatus', r.status) : t('haTestDown'));
+      }) }, t('haTest')),
+      el('button', { class: 'btn ghost', onclick: () => guard(async () => { const r = await api('POST', '/api/admin/ha/entities', form()); known = r.entities; msg.textContent = ''; draw(); }) }, t('haLoad')),
+      el('button', { class: 'btn', onclick: () => guard(async () => { await api('POST', '/api/admin/ha', { ...form(), entities: [...chosen] }); msg.textContent = ''; toast(t('haSaved')); await load(); }) }, t('haSave')))), msg, picker);
+  return box;
+}
+
+// ---- Calendar feeds (admin) ----
+function feedsCard() {
+  const box = el('div', { class: 'card' }, el('p', { class: 'muted', style: 'margin:0 0 12px' }, t('feedsHelp')));
+  const list = el('div', {}), form = el('form', { class: 'stack' });
+  const nm = el('input', { placeholder: t('feedName'), maxLength: 40, required: true });
+  const u = el('input', { placeholder: t('feedUrl'), maxLength: 800, required: true, type: 'url', autocomplete: 'off' });
+  const zones = (Intl.supportedValuesOf ? Intl.supportedValuesOf('timeZone') : []);
+  const tz = el('select', {}, el('option', { value: '' }, t('tzAuto')), zones.map(z => el('option', { value: z, selected: S.settings.timezone === z }, z)));
+  tz.onchange = () => api('POST', '/api/admin/settings', { timezone: tz.value }).then(() => toast(t('saved')));
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const btn = form.querySelector('button'); btn.disabled = true; btn.textContent = t('feedSyncing');
+    try { const r = await api('POST', '/api/admin/feeds', { name: nm.value, url: u.value }); nm.value = ''; u.value = ''; if (r.status !== 'ok') toast(t('feedErr') + ': ' + r.status); await load(); }
+    finally { btn.disabled = false; btn.textContent = t('feedAdd'); }
+  };
+  form.append(nm, u, el('button', { class: 'btn' }, t('feedAdd')));
+  box.append(list, form, el('label', { class: 'muted', style: 'display:block;margin:14px 0 6px' }, t('tzLabel')), tz);
+  api('GET', '/api/admin/feeds').then(r => {
+    list.replaceChildren(...(r.feeds.length ? r.feeds.map(f => {
+      const when = f.last_sync ? new Date(f.last_sync).toLocaleString(loc(), { dateStyle: 'short', timeStyle: 'short' }) : '';
+      const ok = f.status === 'ok';
+      return el('div', { class: 'item' },
+        el('div', { class: 't' }, f.name, el('small', {}, f.host + ' · ' + (!f.last_sync ? t('feedNever') : ok ? t('feedLast', when, f.count) : t('feedErr') + ': ' + (f.status || '')))),
+        el('button', { class: 'btn ghost', onclick: async ev => { ev.target.textContent = t('feedSyncing'); await api('POST', `/api/admin/feeds/${f.id}/sync`); await load(); } }, t('feedSync')),
+        el('button', { class: 'x', 'aria-label': t('remove'), onclick: async () => { if (await ask(t('feedAsk', f.name), t('feedAskText'), t('remove'), true)) { await api('DELETE', '/api/admin/feeds/' + f.id); await load(); } } }, icon('trash')));
+    }) : [el('p', { class: 'muted' }, t('noFeeds'))]));
+  }).catch(() => {});
+  return box;
+}
+
+// ---- Notification diagnostics ----
+const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const isTailscale = h => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h);
+async function renderDiag() {
+  const box = el('div', { class: 'card' }, el('h2', {}, icon('bell'), t('diagTitle')), el('p', { class: 'muted' }, t('loading')));
+  view.append(el('button', { class: 'btn ghost', style: 'margin-bottom:12px', onclick: () => { tab = 'home'; render(); } }, t('diagBack')), box);
+  const r = { addr: location.origin, https: location.protocol === 'https:', secure: window.isSecureContext, swSupported: 'serviceWorker' in navigator, pushSupported: 'PushManager' in window && 'Notification' in window };
+  r.perm = 'Notification' in window ? Notification.permission : 'unsupported';
+  let reg = null, sub = null;
+  try { if (r.swSupported && r.secure) { reg = await navigator.serviceWorker.getRegistration(); sub = reg && r.pushSupported ? await reg.pushManager.getSubscription() : null; } } catch {}
+  r.sw = !!(reg && (reg.active || reg.waiting || reg.installing)); r.sub = !!sub;
+  let srv = null; try { srv = await (await fetch('/api/diag?endpoint=' + encodeURIComponent(sub ? sub.endpoint : ''))).json(); } catch {}
+  const row = (label, state, extra) => el('div', { class: 'item' }, el('i', { 'aria-label': state === true ? t('dgOk') : state === false ? t('dgBad') : t('dgUnknown'), style: 'flex:none;width:14px;height:14px;border-radius:50%;background:' + (state === true ? 'var(--ok)' : state === false ? 'var(--danger)' : 'var(--muted)') }), el('div', { class: 't' }, label, extra ? el('small', { style: 'white-space:normal' }, extra) : null));
+  const hints = [];
+  const httpsUrl = 'https://' + location.host;
+  if (!r.https) hints.push(el('div', {}, t('hintHttp') + ' ', el('a', { href: httpsUrl }, httpsUrl)));
+  else if (!r.secure) hints.push(el('div', {}, t('hintCert')));
+  if (isTailscale(location.hostname)) hints.push(el('div', {}, t('hintTailscale')));
+  if (isIOS && !isStandalone) hints.push(el('div', {}, t('hintIOS')));
+  if (r.perm === 'denied') hints.push(el('div', {}, t('hintPerm')));
+  if (r.https && r.secure && !r.sw && r.pushSupported) hints.push(el('div', {}, t('hintNoSw')));
+  if (srv && srv.reach && !srv.reach.ok) hints.push(el('div', {}, t('hintReach') + ' (' + srv.reach.error + ')'));
+  const secureOk = r.https && r.secure;
+  const out = [el('h2', {}, icon('bell'), t('diagTitle')), el('p', { class: 'muted' }, t('diagIntro')),
+    row(t('dgAddr'), isTailscale(location.hostname) ? false : null, r.addr),
+    row(t('dgSecure'), secureOk), row(t('dgPush'), r.pushSupported && r.swSupported), row(t('dgSw'), secureOk ? r.sw : false),
+    row(t('dgPerm'), r.perm === 'granted' ? true : r.perm === 'denied' ? false : null, r.perm),
+    row(t('dgSub'), r.sub), row(t('dgKnown'), srv ? srv.known : null, srv ? t('diagSubs', srv.subs) : null),
+    row(t('dgReach'), srv && srv.reach ? srv.reach.ok : null, srv && srv.reach && srv.reach.ok ? srv.reach.ms + ' ms' : null)];
+  if (hints.length) out.push(el('div', { class: 'banner', style: 'flex-direction:column;align-items:stretch;gap:8px;margin-top:14px' }, hints));
+  const msg = el('p', { class: 'muted', style: 'margin-top:10px' });
+  out.push(el('div', { class: 'row', style: 'margin-top:14px;gap:8px;flex-wrap:wrap' },
+    el('button', { class: 'btn', onclick: async () => { msg.textContent = ''; const ok = await registerPush(true); if (ok === false && window.lastPushError) msg.textContent = window.lastPushError; else render(); } }, t('diagEnable')),
+    sub ? el('button', { class: 'btn ghost', onclick: async () => {
+      msg.textContent = '…';
+      const j = await fetch('/api/push/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }).then(x => x.json()).catch(() => ({}));
+      msg.textContent = j.ok ? t('diagTestOk') : t('diagTestFail', (j.status || '') + ' ' + (j.detail || (j.key ? t(j.key) : '')));
+    } }, t('diagTest')) : null,
+    el('button', { class: 'btn ghost', onclick: () => render() }, t('diagRecheck'))), msg);
+  box.replaceChildren(...out);
+}
+
 // ---- Push + SSE ----
 const b64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=')), c => c.charCodeAt(0));
 async function registerPush(ask) {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.isSecureContext) return;
+  window.lastPushError = '';
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.isSecureContext) { window.lastPushError = t('hintCert'); return false; }
   try {
     const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
     if (Notification.permission === 'default' && ask) await Notification.requestPermission();
-    if (Notification.permission !== 'granted') return;
+    if (Notification.permission !== 'granted') { window.lastPushError = t('hintPerm'); return false; }
     const { publicKey } = await (await fetch('/api/vapid')).json();
-    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(publicKey) });
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && sub.options && sub.options.applicationServerKey) {
+      const cur = new Uint8Array(sub.options.applicationServerKey), want = b64(publicKey);
+      if (cur.length !== want.length || cur.some((v, i) => v !== want[i])) { await sub.unsubscribe(); sub = null; }
+    }
+    sub = sub || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64(publicKey) });
     await api('POST', '/api/subscribe', { subscription: sub.toJSON(), member_id: me, lang: LANG });
-    if (ask) { toast(t('notifEnabled')); render(); }
-  } catch (e) { console.warn('push', e); if (ask) toast(t('notifFailed')); }
+    if (ask) { toast(t('notifEnabled')); if (tab !== 'diag') render(); }
+    return true;
+  } catch (e) { console.warn('push', e); window.lastPushError = (e && e.name ? e.name + ': ' : '') + (e && e.message || ''); if (ask) toast(t('notifFailed')); return false; }
 }
 function beep() {
   try {

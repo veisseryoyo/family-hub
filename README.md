@@ -12,9 +12,10 @@ Hebrew version of this guide: [README.he.md](README.he.md). Privacy: [PRIVACY.md
 - Pick "who am I" on each phone (no password, for a trusted home network).
 - Calendar, tasks (assign to a person), shopping list. Changes show up live for everyone.
 - "Dinner is ready" alert to the whole family, with a full-screen alarm when the app is open and a push notification when it is closed (needs HTTPS, see below).
-- Admin area (protected by a code): family name, theme (light, dark, sunset, ocean, forest), background, accent color, add or remove family members, change the code.
+- Admin area: family name, theme, background color or your own wallpaper photo, accent color, family members, Home Assistant, calendar import. There is one owner (chosen at setup, with their own code). Everyone else is a regular member, and the owner can make other people admins (each with their own code) or take it back. This is enforced on the server.
+- Read-only Google Calendar import (see below).
 - English and Hebrew (right-to-left). The language is chosen per device with the button at the top; notifications arrive in that device's language. Adding a language: copy the `en` block in `public/i18n.js`.
-- Optional Home Assistant: switch lights or run scenes from the app.
+- Optional Home Assistant: connect it in Settings (address, token, test button) and switch lights or run scenes from the app.
 
 ## Install on umbrelOS (easiest)
 Not yet tested on every Umbrel version (written for umbrelOS 2.x).
@@ -51,7 +52,19 @@ Honest trade-offs:
 - If the server's IP changes the certificate no longer matches, so use a fixed IP.
 - Without HTTPS, an open app shows a full-screen red alert with sound. A closed app gets nothing (an Android limit).
 
+## Google Calendar (read-only import)
+No Google account login or cloud project is needed. In Google Calendar open Settings, pick the calendar, Integrate calendar, copy **Secret address in iCal format**. In Family Hub: Settings, Calendar import, paste it and give it a name. Events refresh every 20 minutes or with "Sync now". Notes:
+- It is one-way and read-only: nothing is written back to Google.
+- Anyone with that address can read the calendar. Keep it private; you can reset it in Google.
+- Choose the time zone in the same section if times look off. Only https links to public addresses are accepted.
+- Google can take a while to update its iCal feed.
+
+## Notifications not working?
+Open Home, then "Check notifications". It checks, on that phone: HTTPS with a trusted certificate, service worker, permission, subscription, whether the server knows the phone and whether the server can reach the push service, and has a "send test" button. The usual cause on Android is that the page is not on a trusted HTTPS address: install your server's certificate on the phone and open the HTTPS address (on umbrelOS: `https://umbrel.local:8187` or the local IP, not a Tailscale address, which the Umbrel certificate does not cover). On iPhone, add the app to the Home Screen first (iOS 16.4 or newer). Set `VAPID_SUBJECT` to a real `mailto:` address because Apple can reject the placeholder.
+
 ## Home Assistant (optional)
+The easy way: Settings, Home Assistant, enter the address and a long-lived access token, press **Test connection**, load devices and tick the ones to show. The token is stored in the app's data folder on your server and is never sent back to the browser. The environment variables below also work, as a fallback.
+
 Add to `environment` in the compose file (or a `.env` file that is not committed):
 ```
 HA_URL: "http://192.168.1.60:8123"
@@ -66,7 +79,7 @@ Create the token in Home Assistant: your profile, Security, Long-lived access to
 | `PORT` | HTTP port inside the container (default 8080) |
 | `DATA_DIR` | where data is stored (default `./data`, `/data` in Docker) |
 | `HOST_NAMES` | enables the built-in HTTPS for these addresses (plain Docker only) |
-| `ADMIN_PIN` | pre-set the admin code (6+ characters) |
+| `ADMIN_PIN`, `ADMIN_NAME` | optional: create the owner at first start (default name Admin) instead of in the app |
 | `VAPID_SUBJECT` | contact for web push, e.g. `mailto:you@example.com` |
 | `ALLOW_FRAMING` | `true` lets another site frame the app (needed by umbrelOS, off by default) |
 | `TRUST_PROXY` | `true` to trust `X-Forwarded-For` behind your own reverse proxy |

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8d6bff"/>
+      <stop offset="0.55" stop-color="#4f6bff"/>
+      <stop offset="1" stop-color="#2fa8ff"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.25" cy="0.15" r="0.8">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.38"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="house" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e9eeff"/>
+    </linearGradient>
+    <linearGradient id="coral" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff8a6b"/><stop offset="1" stop-color="#ff5a7a"/></linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffd24a"/><stop offset="1" stop-color="#ff9f1c"/></linearGradient>
+    <linearGradient id="indigo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d7dff"/><stop offset="1" stop-color="#3d4fe0"/></linearGradient>
+    <clipPath id="clip"><path d="M128 56 L204 126 V196 H52 V126 Z" stroke-linejoin="round"/></clipPath>
+    <filter id="sh" x="-20%" y="-20%" width="140%" height="150%"><feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#1b2a8a" flood-opacity="0.35"/></filter>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#bg)"/>
+  <rect width="256" height="256" rx="58" fill="url(#glow)"/>
+  <g filter="url(#sh)">
+    <path d="M128 52 L208 124 V198 H48 V124 Z" fill="url(#house)" stroke="url(#house)" stroke-width="16" stroke-linejoin="round"/>
+  </g>
+  <g clip-path="url(#clip)">
+    <!-- adults and child -->
+    <rect x="68" y="150" width="40" height="70" rx="20" fill="url(#indigo)"/>
+    <rect x="148" y="150" width="40" height="70" rx="20" fill="url(#coral)"/>
+    <rect x="113" y="168" width="30" height="60" rx="15" fill="url(#amber)"/>
+  </g>
+  <circle cx="88" cy="132" r="12" fill="url(#indigo)"/>
+  <circle cx="168" cy="132" r="12" fill="url(#coral)"/>
+  <circle cx="128" cy="154" r="9.5" fill="url(#amber)"/>
+  <!-- small heart over the roof peak: "together" -->
+  <path d="M128 98 c-3.5-6.5-14-4.5-14 3.2 0 6 8.5 11 14 15.5 5.5-4.5 14-9.5 14-15.5 0-7.7-10.5-9.7-14-3.2z" fill="url(#coral)" transform="translate(0,-8)"/>
+  <rect x="2" y="2" width="252" height="252" rx="56" fill="none" stroke="#ffffff" stroke-opacity="0.18" stroke-width="2"/>
+</svg>

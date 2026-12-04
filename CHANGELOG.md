@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.0
+- Real admin roles. One owner (chosen at setup, with their own code); everyone else is a regular member. The owner can make other family members admins (each gets their own code) and remove admin rights. Settings are enforced on the server, and regular members can no longer see a sign-in or setup form. Upgrading from an older version: the first person to open Settings picks who the owner is and must enter the existing shared code.
+- Custom wallpaper photo (JPG, PNG or WebP, resized on the device, stored in the data folder).
+- Home Assistant is configured in Settings: address and token are entered in the app, stored on the server, with a "Test connection" button and a device picker. Environment variables still work as a fallback.
+- Read-only calendar import from Google Calendar (or any iCal link) with a secret address, refreshed every 20 minutes. Imported events are marked and cannot be edited here.
+- Notification check screen (Home > Check notifications) with pass/fail for HTTPS, certificate trust, service worker, permission, subscription and the server's reach to the push service, plus a "send test" button.
+- New icon, including a maskable icon for Android.
+
 ## 1.1.3
 - The container now starts as root only to fix the ownership of its data folder, then runs the server as uid 1000. Fixes "unable to open database file" when the host folder is owned by root.
 
