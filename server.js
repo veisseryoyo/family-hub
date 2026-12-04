@@ -14,7 +14,8 @@ const HTTPS_PORT = Number(process.env.HTTPS_PORT || 8443);
 const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, 'data');
 const HOST_NAMES = (process.env.HOST_NAMES || '').split(',').map(s => s.trim()).filter(Boolean);
 const PUBLIC_DIR = path.join(__dirname, 'public');
-fs.mkdirSync(DATA_DIR, { recursive: true });
+try { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.accessSync(DATA_DIR, fs.constants.W_OK); }
+catch (e) { console.error(`FATAL: data folder ${DATA_DIR} is not writable (${e.code}). Check the folder owner (the app runs as uid ${process.getuid && process.getuid()}).`); process.exit(1); }
 
 // ---------- Limits ----------
 const LIMITS = { members: 20, events: 5000, tasks: 2000, shopping: 1000, subs: 100, sse: 100 };

@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.2
+- Fix: the Umbrel package was missing its data folder (it was git-ignored), so the container could not write its database and did not start. The server now also prints a clear message if its data folder is not writable.
+
 ## 1.1.1
 - Fix: app did not load inside the umbrelOS window because framing was blocked. New `ALLOW_FRAMING=true` option (set in the Umbrel package).
 
