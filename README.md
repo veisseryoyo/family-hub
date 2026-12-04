@@ -63,7 +63,7 @@ No Google account login or cloud project is needed. In Google Calendar open Sett
 Open Home, then "Check notifications". It checks, on that phone: HTTPS with a trusted certificate, service worker, permission, subscription, whether the server knows the phone and whether the server can reach the push service, and has a "send test" button. The usual cause on Android is that the page is not on a trusted HTTPS address: install your server's certificate on the phone and open the HTTPS address (on umbrelOS: `https://umbrel.local:8187` or the local IP, not a Tailscale address, which the Umbrel certificate does not cover). On iPhone, add the app to the Home Screen first (iOS 16.4 or newer). Set `VAPID_SUBJECT` to a real `mailto:` address because Apple can reject the placeholder.
 
 ## Home Assistant (optional)
-The easy way: Settings, Home Assistant, enter the address and a long-lived access token, press **Test connection**, load devices and tick the ones to show. The token is stored in the app's data folder on your server and is never sent back to the browser. The environment variables below also work, as a fallback.
+The easy way: Settings, Home Assistant. The app looks for Home Assistant by itself (same machine, the umbrelOS Home Assistant app, the address you opened the app with) and fills in the address; if not, enter the address and a long-lived access token, press **Test connection**, load devices and tick the ones to show. The token is stored in the app's data folder on your server and is never sent back to the browser. The environment variables below also work, as a fallback.
 
 Add to `environment` in the compose file (or a `.env` file that is not committed):
 ```

@@ -347,20 +347,31 @@ function haCard() {
       el('input', { type: 'checkbox', checked: chosen.has(e.id), onchange: ev => { ev.target.checked ? chosen.add(e.id) : chosen.delete(e.id); } }), el('div', { class: 't' }, e.name, el('small', {}, e.id))))] : []));
   };
   const form = () => ({ url: url.value.trim(), token: tok.value.trim() });
+  const tokenLink = el('div', { style: 'margin:6px 0 0' });
+  const detect = async quiet => {
+    if (!quiet) msg.textContent = '…';
+    let r; try { r = await api('POST', '/api/admin/ha/detect'); } catch { if (!quiet) msg.textContent = ''; return; }
+    if (!r.found.length) { if (!quiet) msg.textContent = t('haNotFound'); return; }
+    if (quiet && url.value.trim()) return; // the user already typed something while we were looking
+    url.value = r.found[0].url; msg.textContent = t('haFound', r.found[0].url);
+    tokenLink.replaceChildren(el('a', { style: 'color:var(--accent)', href: r.found[0].url + '/profile/security', target: '_blank', rel: 'noopener' }, t('haTokenLink')));
+  };
   const guard = async (fn) => { msg.textContent = '…'; try { await fn(); } catch { msg.textContent = ''; } };
   api('GET', '/api/admin/ha').then(c => {
     url.value = c.url || ''; if (c.hasToken) tok.placeholder = t('haTokKeep'); c.entities.forEach(id => chosen.add(id)); draw();
     if (c.fromEnv) msg.textContent = t('haEnv');
+    if (!c.url) detect(true); // nothing saved yet: look for Home Assistant by itself
     box.append(c.saved ? el('button', { class: 'btn ghost block', style: 'margin-top:10px', onclick: async () => { if (await ask(t('haDiscAsk'), t('haDiscText'), t('haDisc'), true)) { await api('DELETE', '/api/admin/ha'); await load(); } } }, t('haDisc')) : null);
   }).catch(() => {});
   box.append(el('div', { class: 'stack' }, url, tok,
     el('div', { class: 'row', style: 'gap:8px;flex-wrap:wrap' },
+      el('button', { class: 'btn ghost', onclick: () => detect(false) }, t('haFind')),
       el('button', { class: 'btn ghost', onclick: () => guard(async () => {
         const r = await api('POST', '/api/admin/ha/test', form());
         msg.textContent = r.ok ? t('haTestOk', r.name, r.version) : (r.error === 'auth' ? t('haTestAuth') : r.error === 'status' ? t('haTestStatus', r.status) : t('haTestDown'));
       }) }, t('haTest')),
       el('button', { class: 'btn ghost', onclick: () => guard(async () => { const r = await api('POST', '/api/admin/ha/entities', form()); known = r.entities; msg.textContent = ''; draw(); }) }, t('haLoad')),
-      el('button', { class: 'btn', onclick: () => guard(async () => { await api('POST', '/api/admin/ha', { ...form(), entities: [...chosen] }); msg.textContent = ''; toast(t('haSaved')); await load(); }) }, t('haSave')))), msg, picker);
+      el('button', { class: 'btn', onclick: () => guard(async () => { await api('POST', '/api/admin/ha', { ...form(), entities: [...chosen] }); msg.textContent = ''; toast(t('haSaved')); await load(); }) }, t('haSave')))), msg, tokenLink, picker);
   return box;
 }
 
@@ -397,6 +408,8 @@ function feedsCard() {
 // ---- Notification diagnostics ----
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+const untrusted = e => !!e && (e.name === 'SecurityError' || /certificate|unknown error|ssl/i.test(String(e.message)));
+const explain = e => untrusted(e) ? t('hintUntrusted', location.host, location.port ? ':' + location.port : '') : (e && e.name ? e.name + ': ' : '') + (e && e.message || '');
 const isTailscale = h => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h);
 async function renderDiag() {
   const box = el('div', { class: 'card' }, el('h2', {}, icon('bell'), t('diagTitle')), el('p', { class: 'muted' }, t('loading')));
@@ -405,6 +418,7 @@ async function renderDiag() {
   r.perm = 'Notification' in window ? Notification.permission : 'unsupported';
   let reg = null, sub = null;
   try { if (r.swSupported && r.secure) { reg = await navigator.serviceWorker.getRegistration(); sub = reg && r.pushSupported ? await reg.pushManager.getSubscription() : null; } } catch {}
+  if (!reg && r.swSupported && r.secure) { try { reg = await navigator.serviceWorker.register('/sw.js'); } catch (e) { r.swError = e; } } // really try, so the real error is shown
   r.sw = !!(reg && (reg.active || reg.waiting || reg.installing)); r.sub = !!sub;
   let srv = null; try { srv = await (await fetch('/api/diag?endpoint=' + encodeURIComponent(sub ? sub.endpoint : ''))).json(); } catch {}
   const row = (label, state, extra) => el('div', { class: 'item' }, el('i', { 'aria-label': state === true ? t('dgOk') : state === false ? t('dgBad') : t('dgUnknown'), style: 'flex:none;width:14px;height:14px;border-radius:50%;background:' + (state === true ? 'var(--ok)' : state === false ? 'var(--danger)' : 'var(--muted)') }), el('div', { class: 't' }, label, extra ? el('small', { style: 'white-space:normal' }, extra) : null));
@@ -415,7 +429,8 @@ async function renderDiag() {
   if (isTailscale(location.hostname)) hints.push(el('div', {}, t('hintTailscale')));
   if (isIOS && !isStandalone) hints.push(el('div', {}, t('hintIOS')));
   if (r.perm === 'denied') hints.push(el('div', {}, t('hintPerm')));
-  if (r.https && r.secure && !r.sw && r.pushSupported) hints.push(el('div', {}, t('hintNoSw')));
+  if (r.swError) hints.push(el('div', {}, explain(r.swError)), el('code', { style: 'font-size:12px;word-break:break-all;opacity:.8' }, r.swError.name + ': ' + r.swError.message));
+  else if (r.https && r.secure && !r.sw && r.pushSupported) hints.push(el('div', {}, t('hintNoSw')));
   if (srv && srv.reach && !srv.reach.ok) hints.push(el('div', {}, t('hintReach') + ' (' + srv.reach.error + ')'));
   const secureOk = r.https && r.secure;
   const out = [el('h2', {}, icon('bell'), t('diagTitle')), el('p', { class: 'muted' }, t('diagIntro')),
@@ -457,7 +472,7 @@ async function registerPush(ask) {
     await api('POST', '/api/subscribe', { subscription: sub.toJSON(), member_id: me, lang: LANG });
     if (ask) { toast(t('notifEnabled')); if (tab !== 'diag') render(); }
     return true;
-  } catch (e) { console.warn('push', e); window.lastPushError = (e && e.name ? e.name + ': ' : '') + (e && e.message || ''); if (ask) toast(t('notifFailed')); return false; }
+  } catch (e) { console.warn('push', e); window.lastPushError = explain(e); if (ask) toast(untrusted(e) ? t('errUntrustedShort') : t('notifFailed')); return false; }
 }
 function beep() {
   try {

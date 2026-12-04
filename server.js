@@ -162,6 +162,32 @@ async function haEntities() {
     } catch { return { id, name: id, state: 'unavailable', domain: id.split('.')[0], actionable: false }; }
   }));
 }
+// Find Home Assistant on the same machine/network. umbrelOS runs its Home Assistant app on the host network (port 8123),
+// so from this container it is reachable through the address you opened the app with, the Docker host gateway, or host.docker.internal.
+function dockerGateway() {
+  try { for (const l of fs.readFileSync('/proc/net/route', 'utf8').split('\n').slice(1)) { const f = l.split(/\s+/); if (f[1] === '00000000' && f[2]) return f[2].match(/../g).reverse().map(h => parseInt(h, 16)).join('.'); } } catch {}
+  return null;
+}
+async function haProbe(base) {
+  try {
+    const r = await fetch(base + '/manifest.json', { redirect: 'manual', signal: AbortSignal.timeout(1500) });
+    if (r.ok) { const j = await r.json().catch(() => null); if (j && /home assistant/i.test(String(j.name || j.short_name || ''))) return { url: base, name: j.name || 'Home Assistant' }; }
+    const a = await fetch(base + '/api/', { redirect: 'manual', signal: AbortSignal.timeout(1500) });
+    if (a.status === 401) { const j = await a.json().catch(() => null); if (j && /unauthorized/i.test(String(j.message || ''))) return { url: base, name: 'Home Assistant' }; }
+  } catch {}
+  return null;
+}
+async function haDetect(req) {
+  const port = Number(process.env.HA_DETECT_PORT) || 8123, hosts = [];
+  // Only names that resolve instantly: IP addresses, the Docker host aliases and container names. Names like umbrel.local need mDNS, which a container cannot do
+  // and which can stall name lookups for everything else, so they are not tried.
+  const add = h => { h = String(h || '').split(',')[0].trim().replace(/:\d+$/, ''); if (/^[A-Za-z0-9.-]{1,100}$/.test(h) && !hosts.includes(h)) hosts.push(h); };
+  const addIp = h => { h = String(h || '').split(',')[0].trim().replace(/:\d+$/, ''); if (/^\d{1,3}(\.\d{1,3}){3}$/.test(h)) add(h); };
+  addIp(req.headers['x-forwarded-host']); addIp(req.headers.host); // the IP address the family used to open this app (often the Umbrel's LAN IP)
+  add(dockerGateway()); ['host.docker.internal', 'home-assistant_server_1', 'home-assistant_web_1'].forEach(add);
+  const found = (await Promise.all(hosts.map(h => haProbe(`http://${h}:${port}`)))).filter(Boolean);
+  return { found, tried: hosts.length };
+}
 async function haTest(cfg) {
   try { const c = await haFetch('/api/config', {}, cfg); return { ok: true, name: c.location_name || '', version: c.version || '' }; }
   catch (e) { return { ok: false, error: e.status === 401 || e.status === 403 ? 'auth' : e.status ? 'status' : 'unreachable', status: e.status || 0 }; }
@@ -403,6 +429,7 @@ async function api(req, body, url) {
   if (m === 'DELETE' && p === '/api/admin/ha') {
     needAdmin(req); db.prepare("DELETE FROM settings WHERE key IN ('_haUrl', '_haToken', '_haEntities')").run(); broadcast('change'); return { ok: true };
   }
+  if (m === 'POST' && p === '/api/admin/ha/detect') { needAdmin(req); return haDetect(req); }
   if (m === 'POST' && p === '/api/admin/ha/test') {
     needAdmin(req); const c = haCfg();
     let url; try { url = body.url ? normHaUrl(body.url) : c.url; } catch { throw fail(400, 'errHaUrl'); }

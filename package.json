@@ -1,6 +1,6 @@
 {
   "name": "family-hub",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "A small self-hosted family app: shared calendar, tasks, shopping list and a \"dinner is ready\" button.",
   "private": true,
   "license": "MIT",

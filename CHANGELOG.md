@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.2
+- Home Assistant is found automatically (the app looks on the same machine, including the umbrelOS Home Assistant app); you only paste the access token. "Find Home Assistant" button in Settings.
+- Using the app by IP address keeps working as before; only notifications need a trusted certificate, and the messages now say that.
+- Notification check tries to register the service worker and shows the real error. When the phone does not trust the certificate of the opened address (Chrome SecurityError) it says so plainly and suggests the address to use (umbrel.local) or Tailscale HTTPS.
+
 ## 1.2.1
 - Fix: after setting up the owner or signing in as admin, the app could throw away the new admin session (a race between two state refreshes), so every admin action answered "admin permission required". Older refreshes can no longer overwrite or delete a newer sign-in, and an expired session now returns to the sign-in screen. Verified end to end in a browser behind an HTTPS reverse proxy with the app framed from another origin, including the upgrade from 1.1.x.
 

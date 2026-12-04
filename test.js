@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-'));
 let haLight = 'off', haCalls = [];
 const ha = http.createServer((req, res) => {
+  if (req.url === '/manifest.json') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ name: 'Home Assistant' })); }
   if (req.headers.authorization !== 'Bearer testtoken') { res.writeHead(401); return res.end(); }
   let b = ''; req.on('data', c => b += c); req.on('end', () => {
     res.setHeader('Content-Type', 'application/json');
@@ -17,7 +18,7 @@ const ha = http.createServer((req, res) => {
     res.writeHead(404); res.end('{}');
   });
 }).listen(18123);
-const srv = spawn('node', ['--no-warnings', 'server.js'], { env: { ...process.env, PORT: '18080', DATA_DIR: dir, HA_URL: 'http://127.0.0.1:18123', HA_TOKEN: 'testtoken', HA_ENTITIES: 'light.salon,sensor.x' }, stdio: 'inherit' });
+const srv = spawn('node', ['--no-warnings', 'server.js'], { env: { ...process.env, PORT: '18080', DATA_DIR: dir, HA_DETECT_PORT: '18123', HA_URL: 'http://127.0.0.1:18123', HA_TOKEN: 'testtoken', HA_ENTITIES: 'light.salon,sensor.x' }, stdio: 'inherit' });
 const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.1:18080' + u, { method: m, headers: { 'Content-Type': 'application/json', ...h }, body: b ? JSON.stringify(b) : undefined }); return { s: r.status, j: await r.json() }; };
 (async () => {
   await new Promise(r => setTimeout(r, 1500));
@@ -89,6 +90,8 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   assert.equal((await call('GET', '/api/admin/ha')).s, 403);
   assert.equal((await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:18123', token: 'testtoken' })).s, 403);
   assert.equal((await call('POST', '/api/admin/ha', { url: 'ftp://x', token: 't' }, A)).j.key, 'errHaUrl');
+  assert.equal((await call('POST', '/api/admin/ha/detect')).s, 403);
+  const det = (await call('POST', '/api/admin/ha/detect', {}, A)).j; assert.ok(det.found.some(f => f.url === 'http://127.0.0.1:18123'), 'detect finds HA'); 
   assert.equal((await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:18123', token: 'wrong' }, A)).j.error, 'auth');
   assert.equal((await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:1', token: 'x' }, A)).j.error, 'unreachable');
   const tr = (await call('POST', '/api/admin/ha/test', { url: 'http://127.0.0.1:18123', token: 'testtoken' }, A)).j; assert.equal(tr.ok, true); assert.equal(tr.name, 'Test Home');
