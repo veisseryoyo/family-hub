@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: Family Hub
-version: "1.2.0"
+version: "1.2.1"
 tagline: Shared calendar, tasks, shopping list and a "dinner is ready" button
 description: >-
   A small app for your household: a shared calendar, tasks, a shopping list and a one-tap "dinner is ready" alert that reaches every phone.
@@ -18,7 +18,7 @@ description: >-
 
   Family members pick their name without a password. Settings are for admins only (one owner, who can promote others), protected by their own code. Keep the Umbrel login on and do not expose the app to the internet. All data stays on your Umbrel. No accounts, no analytics.
 releaseNotes: >-
-  New: real admin roles (one owner who can promote other admins, everyone else is a regular member), a custom wallpaper photo, Home Assistant set up inside the app with a test button, read-only Google Calendar import, a notification check screen, and a new icon.
+  Fix: right after setting up or signing in as admin, the app could drop the admin session and answer "admin permission required". Wallpaper, Home Assistant and calendar import now work as admin. Includes real admin roles, wallpaper photo, Home Assistant setup in the app, Google Calendar import, notification check and a new icon.
 developer: Yoyo
 website: https://github.com/veisseryoyo/family-hub
 dependencies: []

@@ -45,7 +45,7 @@ const el = (tag, props = {}, ...kids) => {
 async function api(method, url, body) {
   const r = await fetch(url, { method, headers: { 'Content-Type': 'application/json', 'X-Admin-Token': adminToken() }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) { toast(j.key ? t(j.key) : t('errGeneric')); throw new Error(j.key || 'error'); }
+  if (!r.ok) { toast(j.key ? t(j.key) : t('errGeneric')); if (r.status === 403 && j.key === 'errAdmin' && adminToken()) { localStorage.removeItem('adminToken'); load(); } /* session expired or revoked: go back to the sign-in screen */ throw new Error(j.key || 'error'); }
   return j;
 }
 function toast(t) { const n = el('div', { class: 'toast' }, t); $('#toasts').append(n); setTimeout(() => n.remove(), 2600); }
@@ -69,10 +69,14 @@ const TABS = [['home', 'tabHome', 'home'], ['cal', 'tabCal', 'cal'], ['tasks', '
 const fam = () => S.settings.familyName || t('ourFamily');
 const loc = () => I18N[LANG]._locale;
 
+let loadSeq = 0;
 async function load() {
-  S = await (await fetch('/api/state', { headers: { 'X-Admin-Token': adminToken() } })).json();
+  const seq = ++loadSeq, used = adminToken(); // the token this request is sent with
+  const st = await (await fetch('/api/state', { headers: { 'X-Admin-Token': used } })).json();
+  if (seq !== loadSeq) return; // a newer load is already running; never let an older answer overwrite it (or delete a token saved meanwhile)
+  S = st;
   if (S.isAdmin && S.adminId !== me) { S.isAdmin = false; S.isOwner = false; } // the saved admin sign-in belongs to one member; someone else on this device is not an admin
-  if (!S.isAdmin && adminToken()) localStorage.removeItem('adminToken');
+  if (!S.isAdmin && used && adminToken() === used) localStorage.removeItem('adminToken');
   if (me && !memberById(me)) { me = null; delete localStorage.me; }
   if (tab === 'ha' && !S.ha) tab = 'home';
   applyTheme(); render();
@@ -139,7 +143,7 @@ function renderHome() {
   view.append(
     el('button', { class: 'dinner', onclick: callDinner }, el('span', { class: 'ico' }, icon('utensils')), el('span', {}, el('b', {}, t('dinnerBtn')), el('span', { class: 's' }, t('dinnerSub')))),
     notifCard(),
-    el('button', { class: 'btn ghost block', style: 'margin-bottom:14px', onclick: () => { tab = 'diag'; render(); } }, icon('bell'), t('diagOpen')),
+    el('button', { class: 'btn ghost block', style: 'margin-bottom:14px;display:flex;align-items:center;justify-content:center;gap:8px', onclick: () => { tab = 'diag'; render(); } }, icon('bell'), t('diagOpen')),
     el('div', { class: 'stats' }, stat(todayEv, t('statToday'), 'cal', 'cal'), stat(openTasks, t('statTasks'), 'tasks', 'tasks'), stat(openShop, t('statShop'), 'cart', 'shop')),
     el('div', { class: 'card' }, el('h2', {}, icon('cal'), t('upcoming')), upcoming(4)),
     el('div', { class: 'card' }, el('h2', {}, icon('tasks'), t('openTasks')), openList(S.tasks, 'tasks', 4)));

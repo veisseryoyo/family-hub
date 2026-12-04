@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.1
+- Fix: after setting up the owner or signing in as admin, the app could throw away the new admin session (a race between two state refreshes), so every admin action answered "admin permission required". Older refreshes can no longer overwrite or delete a newer sign-in, and an expired session now returns to the sign-in screen. Verified end to end in a browser behind an HTTPS reverse proxy with the app framed from another origin, including the upgrade from 1.1.x.
+
 ## 1.2.0
 - Real admin roles. One owner (chosen at setup, with their own code); everyone else is a regular member. The owner can make other family members admins (each gets their own code) and remove admin rights. Settings are enforced on the server, and regular members can no longer see a sign-in or setup form. Upgrading from an older version: the first person to open Settings picks who the owner is and must enter the existing shared code.
 - Custom wallpaper photo (JPG, PNG or WebP, resized on the device, stored in the data folder).
