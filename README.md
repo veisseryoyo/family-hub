@@ -12,7 +12,39 @@
 - ⚙️ הגדרות (מנהל בלבד, עם קוד): שם משפחה, ערכת נושא (בהיר/כהה/שקיעה/אוקיינוס/יער), רקע, צבע ראשי, הוספה/הסרה של בני משפחה, החלפת קוד.
 - 🏡 בית חכם (אם הוגדר Home Assistant).
 
-## התקנה על ה-NAS (Docker)
+## התקנה על umbrelOS (הדרך הפשוטה)
+> לא נבדק עדיין על Umbrel אמיתי (נכתב לפי התיעוד של umbrelOS 2.x). אם משהו לא עובד, מדווחים ומתקנים.
+
+הפרויקט כולל "חנות אפליקציות קהילתית" של Umbrel (`umbrel-app-store.yml` + התיקייה `yoyo-family-hub`).
+
+**פעם אחת, בצד GitHub:**
+1. הריפו צריך להיות **ציבורי** כדי ש-Umbrel יוכל לקרוא אותו ולמשוך את האימג' (Settings ← General ← Danger Zone ← Change visibility ← Public). אין בקוד סודות; הנתונים והמפתחות נשמרים רק ב-Umbrel.
+2. הלשונית **Actions** ← "Build image" ← Run workflow (או פשוט לחכות: זה רץ אוטומטית בכל דחיפה). אחרי כ-5 דקות האימג' `ghcr.io/veisseryoyo/family-hub:1.0.0` נבנה. ב-GitHub: הפרופיל ← Packages ← family-hub ← Package settings ← ודאו שהחבילה **Public**.
+
+**ב-Umbrel:**
+1. App Store ← שלוש הנקודות למעלה ← **Community App Stores** ← הדביקו `https://github.com/veisseryoyo/family-hub` ← Add.
+2. בחרו את החנות "Yoyo" ← **Family Hub** ← Install.
+3. פתחו את האפליקציה. Umbrel ישאל אם לפתוח ב-HTTPS: אשרו.
+
+**התראות באנדרואיד (צריך HTTPS מהימן):**
+Umbrel 2.x מגיש כל אפליקציה גם ב-HTTPS עם תעודה שהוא יוצר בעצמו, ולכן בכרום יופיע אזהרה. כדי שהתראות יעבדו, פעם אחת בכל טלפון:
+1. בטלפון פתחו את Umbrel ← Settings ← Advanced settings ← Network ← HTTPS access ← How to use HTTPS ← Advanced certificate settings ← Android ← Download certificate.
+2. הגדרות הטלפון ← אבטחה ← הצפנה ופרטי כניסה ← התקנת תעודה ← **תעודת CA** ← בחרו את הקובץ.
+3. סגרו ופתחו את כרום, היכנסו ל-`https://umbrel.local:8187` (או לכתובת ה-IP של השרת), בחרו מי אתם ולחצו "אשר התראות".
+4. תפריט כרום ← "הוספה למסך הבית".
+
+הערות:
+- הנתונים (מסד נתונים, מפתחות התראות) נשמרים בתיקיית האפליקציה ב-Umbrel ונכללים בגיבוי של Umbrel.
+- ברירת המחדל כאן: **בלי כניסה של Umbrel** לפני האפליקציה (`PROXY_AUTH_ADD: "false"`), כי בני המשפחה בוחרים פרופיל בלי סיסמה. אפשר למחוק את השורה כדי לדרוש כניסה ל-Umbrel.
+- אם כתובת ה-IP של השרת משתנה, התעודה של Umbrel מכסה גם `umbrel.local`: עדיף להשתמש בו.
+- גישה מבחוץ לבית: רק דרך Tailscale (אפליקציה ב-Umbrel). שם התעודה לא מכסה את כתובת ה-Tailscale, ולכן תופיע אזהרה ואין התראות Push.
+- עדכון גרסה: משנים `version` ב-`umbrel-app.yml` ובתג האימג' ב-`docker-compose.yml` ובקובץ ה-workflow, דוחפים, ובודקים עדכון ב-Umbrel.
+
+---
+
+## התקנה על שרת Docker רגיל (במקום Umbrel)
+(הוראות Docker כלליות, בלי Umbrel)
+
 1. העתיקו את התיקייה ל-NAS (או `git clone`), ופתחו טרמינל (SSH / Portainer / TrueNAS Apps).
 2. ערכו את `docker-compose.yml`:
    - `HOST_NAMES`: **כתובת ה-IP של ה-NAS ברשת הביתית** (למשל `192.168.1.50`). מומלץ להגדיר ב-ראוטר כתובת קבועה ל-NAS. אפשר להוסיף גם שם, מופרד בפסיק.

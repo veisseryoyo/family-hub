@@ -1,0 +1,22 @@
+version: "3.7"
+
+services:
+  app_proxy:
+    environment:
+      APP_HOST: yoyo-family-hub_web_1
+      APP_PORT: 8080
+      # בני המשפחה בוחרים פרופיל באפליקציה עצמה, בלי כניסה נפרדת ל-Umbrel.
+      # האפליקציה לרשת הביתית בלבד. אם רוצים כניסה ל-Umbrel, מחקו את השורה.
+      PROXY_AUTH_ADD: "false"
+
+  web:
+    image: ghcr.io/veisseryoyo/family-hub:1.0.0
+    user: "1000:1000"
+    init: true
+    restart: on-failure
+    environment:
+      DATA_DIR: /data
+      TZ: Asia/Jerusalem
+      VAPID_SUBJECT: "mailto:family@example.com"
+    volumes:
+      - ${APP_DATA_DIR}/data/app:/data
