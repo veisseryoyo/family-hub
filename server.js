@@ -70,7 +70,7 @@ function broadcast(type, payload) {
 
 // ---------- הגדרות ומנהל ----------
 const THEMES = ['light', 'dark', 'sunset', 'ocean', 'forest'];
-const DEFAULTS = { familyName: 'המשפחה שלנו', theme: 'light', background: '', accent: '#3498db' };
+const DEFAULTS = { familyName: 'המשפחה שלנו', theme: 'light', background: '', accent: '#4f6bff' };
 const getSettings = () => {
   const out = { ...DEFAULTS };
   for (const r of db.prepare('SELECT key, value FROM settings').all()) out[r.key] = r.value;
