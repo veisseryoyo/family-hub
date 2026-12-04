@@ -67,6 +67,7 @@ const I18N = {
     errOwner: 'The owner cannot be changed', errOwnerOnly: 'Only the owner can do that', errImage: 'Not a valid JPG, PNG or WebP image', errHaUrl: 'Invalid address (use http:// or https://)', errHaToken: 'Access token is missing',
     hintUntrusted: (h, port) => `The app works at ${h}, but notifications need a certificate this phone trusts, and it does not trust the one for this address. Your options: install your server's certificate on the phone (if it does not list this IP, also try https://umbrel.local${port}), or use Tailscale HTTPS, which needs no install. You can keep using the app at this address as before; only notifications are affected.`, errUntrustedShort: 'The phone does not trust this address. Open Check notifications for the fix.',
     haFind: 'Find Home Assistant', haFound: u => `Found Home Assistant at ${u}. Paste your access token below, then test.`, haNotFound: 'Could not find Home Assistant automatically. Type its address.', haTokenLink: 'Open Home Assistant to create a token (profile > Security)',
+    haNoneChosen: 'Home Assistant is connected. An admin can choose which devices to show in Settings > Home Assistant.',
     errNotFound: 'Not found', errTooMany: 'Too many requests, slow down', errLimit: 'Limit reached', errTooBig: 'Request too large',
   },
   he: {
@@ -135,6 +136,7 @@ const I18N = {
     errOwner: 'אי אפשר לשנות את הבעלים', errOwnerOnly: 'רק הבעלים יכול לעשות זאת', errImage: 'זו לא תמונת JPG, PNG או WebP תקינה', errHaUrl: 'כתובת לא תקינה (השתמשו ב-http:// או https://)', errHaToken: 'חסר אסימון גישה',
     hintUntrusted: (h, port) => `האפליקציה עובדת ב-${h}, אבל התראות דורשות תעודה שהטלפון סומך עליה, והוא לא סומך על זו של הכתובת הזו. אפשרויות: להתקין בטלפון את התעודה של השרת (ואם היא לא כוללת את ה-IP, לנסות גם https://umbrel.local${port}), או להשתמש ב-Tailscale HTTPS שלא דורש התקנה. אפשר להמשיך להשתמש באפליקציה בכתובת הזו כרגיל; רק ההתראות מושפעות.`, errUntrustedShort: 'הטלפון לא סומך על הכתובת הזו. פתחו את בדיקת ההתראות לפתרון.',
     haFind: 'חפש Home Assistant', haFound: u => `נמצא Home Assistant ב-${u}. הדביקו למטה אסימון גישה ובדקו.`, haNotFound: 'לא הצלחתי למצוא את Home Assistant לבד. הקלידו את הכתובת.', haTokenLink: 'פתיחת Home Assistant ליצירת אסימון (פרופיל > אבטחה)',
+    haNoneChosen: 'Home Assistant מחובר. מנהל יכול לבחור אילו מכשירים להציג בהגדרות > Home Assistant.',
     errNotFound: 'לא נמצא', errTooMany: 'יותר מדי בקשות, האטו', errLimit: 'הגעתם למגבלה', errTooBig: 'הבקשה גדולה מדי',
   },
 };

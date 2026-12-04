@@ -550,7 +550,7 @@ function handler(req, res) {
   const send = (code, obj) => { head(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
   if (req.method === 'GET' && url.pathname === '/api/stream') {
     if (clients.size >= LIMITS.sse) return send(429, { key: 'errTooMany' });
-    head(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+    head(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
     res.write('retry: 3000\n\n');
     clients.add(res);
     const ka = setInterval(() => res.write(': ping\n\n'), 25000);

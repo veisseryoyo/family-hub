@@ -227,11 +227,26 @@ async function renderHA() {
   view.append(box);
   let r; try { r = await (await fetch('/api/ha')).json(); } catch { r = {}; }
   box.replaceChildren(el('h2', {}, icon('bulb'), t('ha')));
-  if (!r.entities || !r.entities.length) return box.append(empty('bulb', t('noEntities'), t('setEntities')));
+  if (!r.entities || !r.entities.length) return box.append(empty('bulb', t('noEntities'), t(r.enabled ? 'haNoneChosen' : 'setEntities')));
   const label = { on: t('haOn'), off: t('haOff'), unavailable: t('haUnavailable') };
-  r.entities.forEach(e => box.append(el('div', { class: 'item' },
-    el('div', { class: 't' }, e.name, el('small', {}, label[e.state] || e.state)),
-    e.actionable ? el('button', { class: 'btn' + (e.state === 'on' ? '' : ' ghost'), onclick: async () => { await api('POST', '/api/ha/trigger', { entity_id: e.id }); setTimeout(() => tab === 'ha' && render(), 600); } }, e.domain === 'scene' || e.domain === 'script' || e.domain === 'button' ? t('haRun') : t('haToggle')) : null)));
+  const rowFor = e => {
+    const sw = e.actionable && !['scene', 'script', 'button'].includes(e.domain);
+    const stEl = el('small', {}, label[e.state] || e.state);
+    const row = el('div', { class: 'item' }, el('div', { class: 't' }, e.name, stEl));
+    const fire = () => api('POST', '/api/ha/trigger', { entity_id: e.id });
+    if (sw) {
+      const b = el('button', { class: 'sw' + (e.state === 'on' ? ' on' : ''), role: 'switch', 'aria-checked': String(e.state === 'on'), 'aria-label': e.name, disabled: e.state === 'unavailable' });
+      b.onclick = async () => {
+        const next = !b.classList.contains('on'); b.disabled = true;
+        b.classList.toggle('on', next); b.setAttribute('aria-checked', String(next)); stEl.textContent = next ? label.on : label.off;
+        try { await fire(); } catch { b.classList.toggle('on', !next); b.setAttribute('aria-checked', String(!next)); stEl.textContent = !next ? label.on : label.off; }
+        b.disabled = false;
+      };
+      row.append(b);
+    } else if (e.actionable) row.append(el('button', { class: 'btn ghost', onclick: async () => { await fire(); toast(t('haRun')); } }, t('haRun')));
+    return row;
+  };
+  r.entities.forEach(e => box.append(rowFor(e)));
 }
 
 // ---- Settings (admin) ----
@@ -360,6 +375,7 @@ function haCard() {
   api('GET', '/api/admin/ha').then(c => {
     url.value = c.url || ''; if (c.hasToken) tok.placeholder = t('haTokKeep'); c.entities.forEach(id => chosen.add(id)); draw();
     if (c.fromEnv) msg.textContent = t('haEnv');
+    if (window.haPick) { window.haPick = false; api('POST', '/api/admin/ha/entities', {}).then(e => { known = e.entities; draw(); }).catch(() => {}); }
     if (!c.url) detect(true); // nothing saved yet: look for Home Assistant by itself
     box.append(c.saved ? el('button', { class: 'btn ghost block', style: 'margin-top:10px', onclick: async () => { if (await ask(t('haDiscAsk'), t('haDiscText'), t('haDisc'), true)) { await api('DELETE', '/api/admin/ha'); await load(); } } }, t('haDisc')) : null);
   }).catch(() => {});
@@ -369,6 +385,9 @@ function haCard() {
       el('button', { class: 'btn ghost', onclick: () => guard(async () => {
         const r = await api('POST', '/api/admin/ha/test', form());
         msg.textContent = r.ok ? t('haTestOk', r.name, r.version) : (r.error === 'auth' ? t('haTestAuth') : r.error === 'status' ? t('haTestStatus', r.status) : t('haTestDown'));
+        if (r.ok) { // a working connection is saved right away, so the Smart home tab appears without a separate Save
+          await api('POST', '/api/admin/ha', { ...form(), entities: [...chosen] }); toast(t('haSaved')); window.haPick = true; await load();
+        }
       }) }, t('haTest')),
       el('button', { class: 'btn ghost', onclick: () => guard(async () => { const r = await api('POST', '/api/admin/ha/entities', form()); known = r.entities; msg.textContent = ''; draw(); }) }, t('haLoad')),
       el('button', { class: 'btn', onclick: () => guard(async () => { await api('POST', '/api/admin/ha', { ...form(), entities: [...chosen] }); msg.textContent = ''; toast(t('haSaved')); await load(); }) }, t('haSave')))), msg, tokenLink, picker);
@@ -494,5 +513,12 @@ function connect() {
   es.addEventListener('dinner', e => { const p = JSON.parse(e.data); if (!p.from || p.from !== me) showDinner(p); });
   es.onopen = load;
 }
+// Fallback if the live connection is blocked or buffered by a proxy: when the phone wakes up, and every 30 s, check whether Home Assistant
+// was connected or disconnected, so the Smart home tab appears without reloading (only that is re-checked, so forms are never redrawn under you).
+async function checkHA() {
+  try { const st = await (await fetch('/api/state', { headers: { 'X-Admin-Token': adminToken() } })).json(); if (st.ha !== S.ha) load(); } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkHA(); });
+setInterval(() => { if (!document.hidden) checkHA(); }, 30000);
 
 load().then(() => { connect(); if (me) registerPush(false); });

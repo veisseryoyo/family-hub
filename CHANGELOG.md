@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.3
+- A successful "Test connection" in Home Assistant settings now saves the connection, so the Smart home tab appears right away (before, it only appeared after pressing Save, which is easy to miss). Other phones pick it up without reloading, also when the live connection is blocked by a proxy (checked on wake-up and every 30 s). Clearer message when connected but no devices are chosen yet.
+- Smart home: lights, switches and fans are now on/off switches that show the current state and toggle with one tap (scenes and scripts keep a Run button).
+
 ## 1.2.2
 - Home Assistant is found automatically (the app looks on the same machine, including the umbrelOS Home Assistant app); you only paste the access token. "Find Home Assistant" button in Settings.
 - Using the app by IP address keeps working as before; only notifications need a trusted certificate, and the messages now say that.
