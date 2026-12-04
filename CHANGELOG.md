@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.1.3
+- The container now starts as root only to fix the ownership of its data folder, then runs the server as uid 1000. Fixes "unable to open database file" when the host folder is owned by root.
+
 ## 1.1.2
 - Fix: the Umbrel package was missing its data folder (it was git-ignored), so the container could not write its database and did not start. The server now also prints a clear message if its data folder is not writable.
 
