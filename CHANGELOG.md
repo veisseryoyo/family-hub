@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.0
+- Removed the "Come eat, dinner is ready" button, its full-screen alarm and its server endpoint, as requested.
+- Notifications now have one use: when someone gives you a task (not when you give one to yourself or to nobody) you get "Name: task title", through ntfy and/or web push, in your own language. Nothing else sends notifications; the "Send test notification" buttons still work.
+- Home: the notification banner can be dismissed ("Not now"), "Check notifications" moved to the bottom, fixed a stray "null" that appeared on Home when the banner was hidden.
+- Faster loading: text files are sent compressed and with ETag caching (304 when unchanged).
+- Docs updated. The screenshots in docs/screenshots may still show the old dinner button.
+- Tested in a browser with a fake ntfy server; not yet tried on a real phone.
+
 ## 1.3.0
 - Notifications through ntfy: works on any address (IP, umbrel.local, Tailscale) with no trusted certificate. An admin switches it on in Settings (default: the public ntfy.sh, or your own ntfy server address). Each person installs the free ntfy Android app once, subscribes to their own private topic (guided page with copy buttons, an "open in ntfy" link and a test button), and then gets "dinner is ready". The person who calls dinner is not notified. The topic name is derived from a server-side secret, so it cannot be guessed from the member list.
 - Normal web notifications are unchanged and still work where the certificate is trusted. If both are on for one phone, an alert can arrive twice (there is a "Turn off for me" button).

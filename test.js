@@ -110,9 +110,6 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   assert.equal((await call('POST', '/api/ha/trigger', { entity_id: 'light.other' })).s, 400);
   assert.equal((await call('POST', '/api/ha/trigger', { entity_id: 'light.salon' })).s, 200);
   assert.equal((await call('GET', '/api/ha')).j.entities[0].state, 'on');
-  // dinner
-  const d = await call('POST', '/api/dinner', { member_id: mem }); assert.equal(d.s, 200);
-  assert.equal((await call('POST', '/api/dinner', { member_id: mem })).s, 429);
   // security and i18n
   const raw = await fetch('http://127.0.0.1:18080/api/members', { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: '{"name":"x"}' });
   assert.equal(raw.status, 415);
@@ -139,9 +136,18 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   const ntt = (await call('POST', '/api/ntfy/test', { member_id: mem, lang: 'he' })).j; assert.equal(ntt.ok, true);
   assert.equal(ntfyGot.at(-1).topic, nme.topic); assert.equal(ntfyGot.at(-1).message.includes('בדיקת'), true);
   await call('POST', '/api/ntfy/join', { member_id: mem, lang: 'he' }); await call('POST', '/api/ntfy/join', { member_id: mem + 1, lang: 'en' });
-  ntfyGot.length = 0; await new Promise(r => setTimeout(r, 5100));
-  const dn = (await call('POST', '/api/dinner', { member_id: mem })).j; assert.equal(dn.pushed, 1, 'sender skipped, other member notified');
-  assert.equal(ntfyGot.length, 1); assert.equal(ntfyGot[0].topic, nme2.topic); assert.equal(ntfyGot[0].priority, 5); assert.equal(ntfyGot[0].message.includes('Dad'), true);
+  ntfyGot.length = 0;
+  assert.equal((await call('POST', '/api/dinner', { member_id: mem })).s, 404, 'dinner button is gone');
+  // a task given to someone else notifies only that person; a task for yourself or nobody does not
+  await call('POST', '/api/tasks', { title: 'Own task', member_id: mem, assignee_id: mem });
+  await call('POST', '/api/tasks', { title: 'Nobody task', member_id: mem });
+  await call('POST', '/api/tasks', { title: 'Buy milk', member_id: mem, assignee_id: mem + 1 }); await new Promise(r => setTimeout(r, 600));
+  assert.equal(ntfyGot.length, 1, 'exactly one alert'); assert.equal(ntfyGot[0].topic, nme2.topic); assert.equal(ntfyGot[0].priority, 4);
+  assert.equal(ntfyGot[0].message, 'Dad: Buy milk'); assert.equal(ntfyGot[0].title, 'New task for you');
+  // static files: compressed and cacheable
+  const gz = await fetch('http://127.0.0.1:18080/app.js', { headers: { 'Accept-Encoding': 'gzip' } }); assert.equal(gz.headers.get('content-encoding'), 'gzip');
+  const plain = await (await fetch('http://127.0.0.1:18080/app.js', { headers: { 'Accept-Encoding': 'identity' } })).text(); assert.ok(plain.includes('function renderHome'));
+  assert.equal((await fetch('http://127.0.0.1:18080/app.js', { headers: { 'If-None-Match': gz.headers.get('etag') } })).status, 304);
   await call('POST', '/api/admin/ntfy', { server: 'http://127.0.0.1:1' }, A); // wrong server: test reports the failure, does not crash
   await new Promise(r => setTimeout(r, 3100));
   assert.equal((await call('POST', '/api/ntfy/test', { member_id: mem })).j.ok, false);

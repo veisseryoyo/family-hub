@@ -1,6 +1,6 @@
 # Family Hub 🏠
 
-A small self-hosted app for your household: **shared calendar, tasks, a shopping list and a one-tap "dinner is ready" button** that alerts every phone. English and Hebrew (switch on every device), themes and colors, optional Home Assistant buttons.
+A small self-hosted app for your household: **shared calendar, tasks, a shopping list and and phone alerts when someone gives you a task**. English and Hebrew (switch on every device), themes and colors, optional Home Assistant buttons.
 
 It is a PWA (add it to the home screen), one Node.js server with SQLite. No accounts, no cloud, no analytics. One household per install: every family runs its own copy and owns its own data.
 
@@ -11,7 +11,7 @@ Hebrew version of this guide: [README.he.md](README.he.md). Privacy: [PRIVACY.md
 ## Features
 - Pick "who am I" on each phone (no password, for a trusted home network).
 - Calendar, tasks (assign to a person), shopping list. Changes show up live for everyone.
-- "Dinner is ready" alert to the whole family, with a full-screen alarm when the app is open and a push notification when it is closed (needs HTTPS, see below).
+- Task alerts: when someone gives you a task you get a notification, also when the app is closed (web push needs trusted HTTPS, ntfy works anywhere, see below).
 - Admin area: family name, theme, background color or your own wallpaper photo, accent color, family members, Home Assistant, calendar import. There is one owner (chosen at setup, with their own code). Everyone else is a regular member, and the owner can make other people admins (each with their own code) or take it back. This is enforced on the server.
 - Read-only Google Calendar import (see below).
 - English and Hebrew (right-to-left). The language is chosen per device with the button at the top; notifications arrive in that device's language. Adding a language: copy the `en` block in `public/i18n.js`.
@@ -63,7 +63,7 @@ No Google account login or cloud project is needed. In Google Calendar open Sett
 1. Settings, Notifications with ntfy, Save (default server is the public ntfy.sh; enter your own ntfy address to keep it at home).
 2. On each phone: Home, Set up notifications. Install the ntfy app, add the shown server and topic (or tap Open in ntfy), press "I subscribed", then "Send test notification".
 3. Android: set battery for ntfy to Unrestricted, otherwise alerts can be late.
-With ntfy.sh the public service sees the topic name and the text "Name: dinner is ready" (see PRIVACY.md). The topic is private per person and cannot be guessed from the member list. Optional: trusted HTTPS through Tailscale for normal web notifications, see docs/TAILSCALE-HTTPS.he.md.
+With ntfy.sh the public service sees the topic name and the text "Name: task title" (see PRIVACY.md). The topic is private per person and cannot be guessed from the member list. Optional: trusted HTTPS through Tailscale for normal web notifications, see docs/TAILSCALE-HTTPS.he.md.
 
 ## Notifications not working?
 Open Home, then "Check notifications". It checks, on that phone: HTTPS with a trusted certificate, service worker, permission, subscription, whether the server knows the phone and whether the server can reach the push service, and has a "send test" button. The usual cause on Android is that the page is not on a trusted HTTPS address: install your server's certificate on the phone and open the HTTPS address (on umbrelOS: `https://umbrel.local:8187` or the local IP, not a Tailscale address, which the Umbrel certificate does not cover). On iPhone, add the app to the Home Screen first (iOS 16.4 or newer). Set `VAPID_SUBJECT` to a real `mailto:` address because Apple can reject the placeholder.

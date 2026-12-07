@@ -140,25 +140,20 @@ function renderHome() {
   const todayEv = S.events.filter(e => e.date === today).length;
   const openTasks = S.tasks.filter(t => !t.done).length, openShop = S.shopping.filter(t => !t.done).length;
   const stat = (n, l, ic, to) => el('button', { class: 'stat', onclick: () => { tab = to; localStorage.tab = to; render(); } }, el('div', { class: 'n' }, String(n)), el('div', { class: 'l' }, icon(ic), l));
-  view.append(
-    el('button', { class: 'dinner', onclick: callDinner }, el('span', { class: 'ico' }, icon('utensils')), el('span', {}, el('b', {}, t('dinnerBtn')), el('span', { class: 's' }, t('dinnerSub')))),
+  view.append(...[
     notifCard(),
-    el('button', { class: 'btn ghost block', style: 'margin-bottom:14px;display:flex;align-items:center;justify-content:center;gap:8px', onclick: () => { tab = 'diag'; render(); } }, icon('bell'), t('diagOpen')),
     el('div', { class: 'stats' }, stat(todayEv, t('statToday'), 'cal', 'cal'), stat(openTasks, t('statTasks'), 'tasks', 'tasks'), stat(openShop, t('statShop'), 'cart', 'shop')),
     el('div', { class: 'card' }, el('h2', {}, icon('cal'), t('upcoming')), upcoming(4)),
-    el('div', { class: 'card' }, el('h2', {}, icon('tasks'), t('openTasks')), openList(S.tasks, 'tasks', 4)));
-}
-async function callDinner() {
-  if (!await ask(t('dinnerAsk'), t('dinnerAskText'), t('dinnerSend'))) return;
-  const r = await api('POST', '/api/dinner', { member_id: me });
-  toast(t('dinnerSent', r.pushed, r.live));
+    el('div', { class: 'card' }, el('h2', {}, icon('tasks'), t('openTasks')), openList(S.tasks, 'tasks', 4)),
+    el('button', { class: 'btn ghost block', style: 'display:flex;align-items:center;justify-content:center;gap:8px;margin-top:4px', onclick: () => { tab = 'diag'; render(); } }, icon('bell'), t('diagOpen'))].filter(Boolean));
 }
 function notifCard() {
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && window.isSecureContext;
   if (supported && Notification.permission === 'granted') return null;
   if (localStorage['ntfy' + me] === '1') return null; // this person already uses ntfy
+  if (localStorage.notifDismissed === '1') return null;
   const setup = el('button', { class: 'btn ghost', onclick: () => { tab = 'diag'; render(); } }, t('ntSetup'));
-  const row = el('div', { style: 'flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap' }, ...(supported ? [el('button', { class: 'btn', onclick: () => registerPush(true) }, t('enable'))] : []), setup);
+  const row = el('div', { style: 'flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap' }, ...(supported ? [el('button', { class: 'btn', onclick: () => registerPush(true) }, t('enable'))] : []), setup, el('button', { class: 'btn ghost', onclick: () => { localStorage.notifDismissed = '1'; render(); } }, t('notNow')));
   return el('div', { class: 'banner', style: 'flex-wrap:wrap' }, icon('bell'), el('div', { class: 't', style: 'flex:1 1 0;min-width:0' }, t(supported ? 'notifOn' : 'notifNeedsHttps')), row);
 }
 function relDay(d) {
@@ -544,24 +539,10 @@ async function registerPush(ask) {
     return true;
   } catch (e) { console.warn('push', e); window.lastPushError = explain(e); if (ask) toast(untrusted(e) ? t('errUntrustedShort') : t('notifFailed')); return false; }
 }
-function beep() {
-  try {
-    const c = new (window.AudioContext || window.webkitAudioContext)();
-    [0, 0.35, 0.7].forEach(t => { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = 880; o.connect(g); g.connect(c.destination); g.gain.setValueAtTime(0.3, c.currentTime + t); o.start(c.currentTime + t); o.stop(c.currentTime + t + 0.25); });
-  } catch {}
-}
-function showDinner(p) {
-  const o = $('#overlay');
-  o.hidden = false;
-  o.replaceChildren(el('div', { class: 'ring' }, icon('utensils')), el('h2', {}, t('dinnerOverlay')), el('p', {}, (p.name ? p.name + ': ' : '') + t('dinnerBody')), el('button', { onclick: () => { o.hidden = true; } }, t('onMyWay')));
-  navigator.vibrate && navigator.vibrate([300, 150, 300, 150, 600]);
-  beep();
-}
 function connect() {
   const es = new EventSource('/api/stream');
   es.addEventListener('change', load);
   es.addEventListener('ha', () => tab === 'ha' && render());
-  es.addEventListener('dinner', e => { const p = JSON.parse(e.data); if (!p.from || p.from !== me) showDinner(p); });
   es.onopen = load;
 }
 // Fallback if the live connection is blocked or buffered by a proxy: when the phone wakes up, and every 30 s, check whether Home Assistant

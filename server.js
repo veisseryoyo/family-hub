@@ -5,6 +5,7 @@ const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const zlib = require('node:zlib');
 const { execFileSync } = require('node:child_process');
 const { DatabaseSync } = require('node:sqlite');
 const webpush = require('web-push');
@@ -265,19 +266,28 @@ const isTime = s => /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
 function fail(code, key) { return Object.assign(new Error(key), { code, key }); }
 const count = t => db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n;
 const full = (t, k) => { if (count(t) >= LIMITS[k]) throw fail(409, 'errLimit'); };
-let lastDinner = 0;
 // Push services we are willing to contact. Stops a client from making the server call arbitrary URLs.
 const PUSH_HOSTS = ['googleapis.com', 'push.services.mozilla.com', 'push.apple.com', 'notify.windows.com'];
 function pushHostOk(ep) {
   try { const u = new URL(ep); return u.protocol === 'https:' && !u.port && PUSH_HOSTS.some(h => u.hostname === h || u.hostname.endsWith('.' + h)); }
   catch { return false; }
 }
-// Server-side texts (only what goes into push notifications).
-const LANG_TEXT = {
-  en: { title: 'Come eat! 🍽️', body: 'Dinner is ready', dir: 'ltr' },
-  he: { title: 'בואו לאכול! 🍽️', body: 'האוכל מוכן', dir: 'rtl' },
-};
-const pushPayload = (lang, p) => { const L = LANG_TEXT[lang] || LANG_TEXT.en; return { title: L.title, body: (p.name ? p.name + ': ' : '') + L.body, lang: LANG_TEXT[lang] ? lang : 'en', dir: L.dir }; };
+// Server-side texts (only what goes into notifications).
+const LANG_TEXT = { en: { dir: 'ltr', taskTitle: 'New task for you' }, he: { dir: 'rtl', taskTitle: 'משימה חדשה בשבילך' } };
+// Tell one family member about something: web push to their phones and ntfy if they use it. Never blocks the request that caused it.
+async function notifyMember(memberId, kind, text) {
+  const id = Number(memberId); if (!id) return 0;
+  let sent = 0;
+  const subs = db.prepare('SELECT endpoint, data, lang FROM subs WHERE member_id = ?').all(id);
+  await Promise.all(subs.map(async s => {
+    const L = LANG_TEXT[s.lang] || LANG_TEXT.en;
+    try { await webpush.sendNotification(JSON.parse(s.data), JSON.stringify({ title: L[kind], body: text, lang: LANG_TEXT[s.lang] ? s.lang : 'en', dir: L.dir, tag: kind }), { TTL: 3600, urgency: 'normal' }); sent++; }
+    catch (e) { if (e.statusCode === 404 || e.statusCode === 410) db.prepare('DELETE FROM subs WHERE endpoint = ?').run(s.endpoint); else console.error('push failed', e.statusCode || e.message); }
+  }));
+  const lang = ntfyServer() && ntfyJoined().get(id);
+  if (lang) { try { await ntfySend(ntfyTopic(id), { title: (LANG_TEXT[lang] || LANG_TEXT.en)[kind], message: text, priority: 4, tags: ['memo'] }); sent++; } catch (e) { console.error('ntfy failed', ntfyErr(e)); } }
+  return sent;
+}
 
 async function api(req, body, url) {
   const m = req.method, p = url.pathname;
@@ -352,9 +362,14 @@ async function api(req, body, url) {
     full('tasks', 'tasks');
     const title = clean(body.title, 120);
     if (!title) throw fail(400, 'errTask');
-    r = db.prepare('INSERT INTO tasks (title, assignee_id, member_id) VALUES (?, ?, ?)')
-      .run(title, Number(body.assignee_id) || null, Number(body.member_id) || null);
-    broadcast('change'); return { id: Number(r.lastInsertRowid) };
+    const assignee = Number(body.assignee_id) || null, by = Number(body.member_id) || null;
+    r = db.prepare('INSERT INTO tasks (title, assignee_id, member_id) VALUES (?, ?, ?)').run(title, assignee, by);
+    broadcast('change');
+    if (assignee && assignee !== by && db.prepare('SELECT 1 FROM members WHERE id = ?').get(assignee)) { // tell the person it was given to
+      const who = by && db.prepare('SELECT name FROM members WHERE id = ?').get(by);
+      notifyMember(assignee, 'taskTitle', (who ? who.name + ': ' : '') + title).catch(() => {});
+    }
+    return { id: Number(r.lastInsertRowid) };
   }
   if (m === 'PATCH' && (r = p.match(/^\/api\/tasks\/(\d+)$/))) {
     db.prepare('UPDATE tasks SET done = ? WHERE id = ?').run(body.done ? 1 : 0, r[1]);
@@ -543,36 +558,6 @@ async function api(req, body, url) {
   if (m === 'DELETE' && p === '/api/admin/ntfy') {
     needAdmin(req); db.prepare("DELETE FROM settings WHERE key IN ('_ntfyServer', '_ntfyToken', '_ntfyJoined')").run(); broadcast('change'); return { ok: true };
   }
-  if (m === 'POST' && p === '/api/dinner') {
-    const now = Date.now();
-    if (now - lastDinner < 5000) throw fail(429, 'errSent');
-    lastDinner = now;
-    const who = db.prepare('SELECT name FROM members WHERE id = ?').get(Number(body.member_id));
-    const payload = { from: Number(body.member_id) || null, name: who ? who.name : '', at: now };
-    broadcast('dinner', payload);
-    const subs = db.prepare('SELECT endpoint, member_id, data, lang FROM subs').all();
-    let sent = 0;
-    await Promise.all(subs.map(async s => {
-      if (s.member_id && s.member_id === Number(body.member_id)) return; // not to the sender
-      try {
-        await webpush.sendNotification(JSON.parse(s.data), JSON.stringify(pushPayload(s.lang, payload)), { TTL: 600, urgency: 'high' });
-        sent++;
-      } catch (e) {
-        if (e.statusCode === 404 || e.statusCode === 410) db.prepare('DELETE FROM subs WHERE endpoint = ?').run(s.endpoint);
-        else console.error('push failed', e.statusCode || e.message);
-      }
-    }));
-    if (ntfyServer()) { // phones that use ntfy; the sender is skipped
-      const L = LANG_TEXT.en;
-      await Promise.all([...ntfyJoined()].filter(([id]) => id !== Number(body.member_id)).map(async ([id, lang]) => {
-        const mem = db.prepare('SELECT 1 FROM members WHERE id = ?').get(id); if (!mem) return;
-        const LT = LANG_TEXT[lang] || L;
-        try { await ntfySend(ntfyTopic(id), { title: LT.title, message: (payload.name ? payload.name + ': ' : '') + LT.body, priority: 5, tags: ['fork_and_knife'] }); sent++; }
-        catch (e) { console.error('ntfy failed', ntfyErr(e)); }
-      }));
-    }
-    return { ok: true, pushed: sent, live: clients.size };
-  }
   throw fail(404, 'errNotFound');
 }
 
@@ -580,6 +565,7 @@ async function api(req, body, url) {
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
   '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
 let caPath = null;
+const gzCache = new Map();
 
 // umbrelOS shows apps inside its own window (an iframe on another origin), so framing must be allowed there.
 // Set ALLOW_FRAMING=true for that. Default: no framing at all.
@@ -669,7 +655,15 @@ function handler(req, res) {
   let file;
   try { file = path.join(PUBLIC_DIR, path.normalize(decodeURIComponent(rel)).replace(/^(\.\.[/\\])+/, '')); } catch { head(400, {}); return res.end('400'); }
   if (!file.startsWith(PUBLIC_DIR + path.sep) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) { head(404, {}); return res.end('404'); }
-  head(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  const ext = path.extname(file), mt = fs.statSync(file).mtimeMs;
+  const etag = '"' + mt.toString(36) + '-' + fs.statSync(file).size.toString(36) + '"';
+  if (req.headers['if-none-match'] === etag) { head(304, { ETag: etag, 'Cache-Control': 'no-cache' }); return res.end(); }
+  const base = { 'Content-Type': MIME[ext] || 'application/octet-stream', 'Cache-Control': 'no-cache', ETag: etag, Vary: 'Accept-Encoding' };
+  if (['.html', '.js', '.css', '.svg', '.webmanifest'].includes(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { // compress text files once, keep in memory
+    let c = gzCache.get(file); if (!c || c.etag !== etag) { c = { etag, buf: zlib.gzipSync(fs.readFileSync(file), { level: 9 }) }; gzCache.set(file, c); }
+    head(200, { ...base, 'Content-Encoding': 'gzip', 'Content-Length': c.buf.length }); return res.end(c.buf);
+  }
+  head(200, base);
   fs.createReadStream(file).pipe(res);
 }
 
