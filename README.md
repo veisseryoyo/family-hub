@@ -59,6 +59,12 @@ No Google account login or cloud project is needed. In Google Calendar open Sett
 - Choose the time zone in the same section if times look off. Only https links to public addresses are accepted.
 - Google can take a while to update its iCal feed.
 
+## Notifications on Android (works on any address)
+1. Settings, Notifications with ntfy, Save (default server is the public ntfy.sh; enter your own ntfy address to keep it at home).
+2. On each phone: Home, Set up notifications. Install the ntfy app, add the shown server and topic (or tap Open in ntfy), press "I subscribed", then "Send test notification".
+3. Android: set battery for ntfy to Unrestricted, otherwise alerts can be late.
+With ntfy.sh the public service sees the topic name and the text "Name: dinner is ready" (see PRIVACY.md). The topic is private per person and cannot be guessed from the member list. Optional: trusted HTTPS through Tailscale for normal web notifications, see docs/TAILSCALE-HTTPS.he.md.
+
 ## Notifications not working?
 Open Home, then "Check notifications". It checks, on that phone: HTTPS with a trusted certificate, service worker, permission, subscription, whether the server knows the phone and whether the server can reach the push service, and has a "send test" button. The usual cause on Android is that the page is not on a trusted HTTPS address: install your server's certificate on the phone and open the HTTPS address (on umbrelOS: `https://umbrel.local:8187` or the local IP, not a Tailscale address, which the Umbrel certificate does not cover). On iPhone, add the app to the Home Screen first (iOS 16.4 or newer). Set `VAPID_SUBJECT` to a real `mailto:` address because Apple can reject the placeholder.
 

@@ -4,7 +4,8 @@ const http = require('node:http');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const assert = require('node:assert/strict');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fh-'));
-let haLight = 'off', haCalls = [];
+let haLight = 'off', haCalls = [], ntfyGot = [];
+const ntfy = http.createServer((req, res) => { let b = ''; req.on('data', c => b += c); req.on('end', () => { if (req.headers.authorization !== 'Bearer nt-secret') { res.writeHead(401); return res.end('{}'); } ntfyGot.push(JSON.parse(b)); res.end('{}'); }); }).listen(18124);
 const ha = http.createServer((req, res) => {
   if (req.url === '/manifest.json') { res.setHeader('Content-Type', 'application/json'); return res.end(JSON.stringify({ name: 'Home Assistant' })); }
   if (req.headers.authorization !== 'Bearer testtoken') { res.writeHead(401); return res.end(); }
@@ -125,6 +126,26 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   assert.equal((await fetch('http://127.0.0.1:18080/%2e%2e/server.js')).status, 404);
   const big = await fetch('http://127.0.0.1:18080/api/tasks', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ title: 'x'.repeat(30000) }) }).catch(() => ({ status: 413 }));
   assert.equal(big.status, 413);
+  // ntfy fallback notifications
+  assert.equal((await call('GET', '/api/ntfy/me?member_id=' + mem)).j.enabled, false);
+  assert.equal((await call('POST', '/api/admin/ntfy', { server: 'http://127.0.0.1:18124' })).s, 403);
+  assert.equal((await call('POST', '/api/admin/ntfy', { server: 'ftp://x' }, A)).j.key, 'errNtfyUrl');
+  assert.equal((await call('POST', '/api/admin/ntfy', { server: 'http://127.0.0.1:18124', token: 'nt-secret' }, A)).s, 200);
+  const nsr = (await call('GET', '/api/admin/ntfy', null, A)).j; assert.equal(nsr.enabled, true); assert.equal(nsr.hasToken, true); assert.equal(JSON.stringify(nsr).includes('nt-secret'), false);
+  assert.equal(JSON.stringify((await call('GET', '/api/state')).j).includes('nt-secret'), false);
+  const nme = (await call('GET', '/api/ntfy/me?member_id=' + mem)).j; assert.equal(nme.enabled, true); assert.match(nme.topic, /^fh-[0-9a-f]{24}$/); assert.equal(nme.joined, false);
+  const nme2 = (await call('GET', '/api/ntfy/me?member_id=' + (mem + 1))).j; assert.notEqual(nme2.topic, nme.topic);
+  assert.equal((await call('GET', '/api/ntfy/me?member_id=' + nme.topic.length + '99')).s, 404);
+  const ntt = (await call('POST', '/api/ntfy/test', { member_id: mem, lang: 'he' })).j; assert.equal(ntt.ok, true);
+  assert.equal(ntfyGot.at(-1).topic, nme.topic); assert.equal(ntfyGot.at(-1).message.includes('בדיקת'), true);
+  await call('POST', '/api/ntfy/join', { member_id: mem, lang: 'he' }); await call('POST', '/api/ntfy/join', { member_id: mem + 1, lang: 'en' });
+  ntfyGot.length = 0; await new Promise(r => setTimeout(r, 5100));
+  const dn = (await call('POST', '/api/dinner', { member_id: mem })).j; assert.equal(dn.pushed, 1, 'sender skipped, other member notified');
+  assert.equal(ntfyGot.length, 1); assert.equal(ntfyGot[0].topic, nme2.topic); assert.equal(ntfyGot[0].priority, 5); assert.equal(ntfyGot[0].message.includes('Dad'), true);
+  await call('POST', '/api/admin/ntfy', { server: 'http://127.0.0.1:1' }, A); // wrong server: test reports the failure, does not crash
+  await new Promise(r => setTimeout(r, 3100));
+  assert.equal((await call('POST', '/api/ntfy/test', { member_id: mem })).j.ok, false);
+  assert.equal((await call('DELETE', '/api/admin/ntfy', null, A)).s, 200); assert.equal((await call('GET', '/api/state')).j.ntfy, false);
   // every translation key exists in every language, and the app only uses defined keys
   const src = fs.readFileSync(path.join(__dirname, 'public/i18n.js'), 'utf8');
   const I18N = new Function(src.replace(/let LANG[\s\S]*$/, '') + '; return I18N;')();
@@ -135,4 +156,4 @@ const call = async (m, u, b, h = {}) => { const r = await fetch('http://127.0.0.
   const serverKeys = [...fs.readFileSync(path.join(__dirname, 'server.js'), 'utf8').matchAll(/'(err[A-Za-z]+)'/g)].map(m => m[1]);
   for (const k of serverKeys.filter(x => x !== 'error')) assert.ok(k in I18N.en && k in I18N.he, 'missing error key ' + k);
   console.log('All tests passed');
-})().catch(e => { console.error('FAILED', e); process.exitCode = 1; }).finally(() => { srv.kill(); ha.close(); });
+})().catch(e => { console.error('FAILED', e); process.exitCode = 1; }).finally(() => { srv.kill(); ha.close(); ntfy.close(); });

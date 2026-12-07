@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+- Notifications through ntfy: works on any address (IP, umbrel.local, Tailscale) with no trusted certificate. An admin switches it on in Settings (default: the public ntfy.sh, or your own ntfy server address). Each person installs the free ntfy Android app once, subscribes to their own private topic (guided page with copy buttons, an "open in ntfy" link and a test button), and then gets "dinner is ready". The person who calls dinner is not notified. The topic name is derived from a server-side secret, so it cannot be guessed from the member list.
+- Normal web notifications are unchanged and still work where the certificate is trusted. If both are on for one phone, an alert can arrive twice (there is a "Turn off for me" button).
+- Home shows a "Set up notifications" button. The notification check page now starts with the ntfy steps and has optional Tailscale HTTPS steps (docs/TAILSCALE-HTTPS.he.md).
+- Privacy note: with ntfy.sh the public service sees the topic name and the text "Name: dinner is ready". Run your own ntfy to keep it at home.
+- Not yet tried on a real Android phone or a real ntfy server; tested with a fake ntfy server in a browser behind an HTTPS proxy.
+
 ## 1.2.3
 - A successful "Test connection" in Home Assistant settings now saves the connection, so the Smart home tab appears right away (before, it only appeared after pressing Save, which is easy to miss). Other phones pick it up without reloading, also when the live connection is blocked by a proxy (checked on wake-up and every 30 s). Clearer message when connected but no devices are chosen yet.
 - Smart home: lights, switches and fans are now on/off switches that show the current state and toggle with one tap (scenes and scripts keep a Run button).

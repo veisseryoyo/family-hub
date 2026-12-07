@@ -231,6 +231,23 @@ async function pushReach() {
 }
 const lastTest = new Map();
 
+// ---------- ntfy (notifications that do not need a trusted certificate) ----------
+// The phone runs the ntfy app and subscribes to a private topic; the server publishes to it over plain HTTPS/HTTP.
+// The ntfy server can be the public ntfy.sh or one you host. Each member has their own secret topic.
+const normNtfyUrl = u => { const x = new URL(String(u || '').trim()); if (!/^https?:$/.test(x.protocol) || x.username || x.password || x.search || x.hash) throw new Error('bad'); return (x.origin + x.pathname).replace(/\/+$/, ''); };
+const ntfyServer = () => getSettings()._ntfyServer || '';
+function ntfySecret() { let k = getSettings()._ntfySecret; if (!k) { k = crypto.randomBytes(24).toString('hex'); setSetting('_ntfySecret', k); } return k; }
+const ntfyTopic = id => 'fh-' + crypto.createHmac('sha256', ntfySecret()).update('member:' + Number(id)).digest('hex').slice(0, 24);
+const ntfyJoined = () => { try { return new Map(Object.entries(JSON.parse(getSettings()._ntfyJoined || '{}')).map(([k, v]) => [Number(k), v === 'he' ? 'he' : 'en'])); } catch { return new Map(); } }; // member id -> language
+const setNtfyJoined = map => setSetting('_ntfyJoined', JSON.stringify(Object.fromEntries(map)));
+async function ntfySend(topic, { title, message, priority = 5, tags = [] }) {
+  const server = ntfyServer(); if (!server) throw new Error('off');
+  const headers = { 'Content-Type': 'application/json' }; const tok = getSettings()._ntfyToken; if (tok) headers.Authorization = 'Bearer ' + tok;
+  const r = await fetch(server, { method: 'POST', headers, body: JSON.stringify({ topic, title, message, priority, tags }), signal: AbortSignal.timeout(8000), redirect: 'error' });
+  if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status });
+}
+const ntfyErr = e => String((e.cause && e.cause.code) || e.status && 'HTTP ' + e.status || e.name || 'error').slice(0, 60);
+
 // ---------- API ----------
 const q = {
   members: () => db.prepare('SELECT id, name, color, role FROM members ORDER BY id').all(),
@@ -267,7 +284,7 @@ async function api(req, body, url) {
   let r;
   if (m === 'GET' && p === '/api/state') return { members: q.members(), events: q.events(), tasks: q.tasks(),
     shopping: db.prepare('SELECT * FROM shopping ORDER BY done, id DESC').all(),
-    settings: publicSettings(), ha: haOn(), adminExists: adminExists(), isAdmin: isAdmin(req), isOwner: isOwner(req), adminId: (adminMember(req) || {}).id || null };
+    settings: publicSettings(), ha: haOn(), ntfy: !!ntfyServer(), adminExists: adminExists(), isAdmin: isAdmin(req), isOwner: isOwner(req), adminId: (adminMember(req) || {}).id || null };
   if (m === 'GET' && p === '/api/ha') {
     if (!haOn()) return { enabled: false };
     return { enabled: true, entities: await haEntities() };
@@ -317,6 +334,7 @@ async function api(req, body, url) {
     db.prepare('DELETE FROM sessions WHERE member_id = ?').run(r[1]);
     db.prepare('DELETE FROM members WHERE id = ?').run(r[1]);
     db.prepare('DELETE FROM subs WHERE member_id = ?').run(r[1]);
+    { const j = ntfyJoined(); if (j.delete(Number(r[1]))) setNtfyJoined(j); }
     broadcast('change'); return { ok: true };
   }
   if (m === 'POST' && p === '/api/events') {
@@ -492,6 +510,39 @@ async function api(req, body, url) {
       .run(sub.endpoint, Number(body.member_id) || null, JSON.stringify({ endpoint: sub.endpoint, keys: { p256dh: sub.keys.p256dh, auth: sub.keys.auth } }), lang);
     return { ok: true };
   }
+  if (m === 'GET' && p === '/api/ntfy/me') { // the phone's own topic and whether it is switched on
+    const id = Number(url.searchParams.get('member_id'));
+    if (!ntfyServer()) return { enabled: false };
+    if (!db.prepare('SELECT 1 FROM members WHERE id = ?').get(id)) throw fail(404, 'errNotFound');
+    return { enabled: true, server: ntfyServer(), topic: ntfyTopic(id), joined: ntfyJoined().has(id) };
+  }
+  if (m === 'POST' && p === '/api/ntfy/join') { // "I subscribed on my phone" / "turn off for me"
+    const id = Number(body.member_id);
+    if (!ntfyServer()) throw fail(404, 'errNtfyOff');
+    if (!db.prepare('SELECT 1 FROM members WHERE id = ?').get(id)) throw fail(404, 'errNotFound');
+    const set = ntfyJoined(); body.on === false ? set.delete(id) : set.set(id, body.lang === 'he' ? 'he' : 'en'); setNtfyJoined(set); return { ok: true, joined: set.has(id) };
+  }
+  if (m === 'POST' && p === '/api/ntfy/test') {
+    const id = Number(body.member_id);
+    if (!ntfyServer()) throw fail(404, 'errNtfyOff');
+    if (!db.prepare('SELECT 1 FROM members WHERE id = ?').get(id)) throw fail(404, 'errNotFound');
+    if (Date.now() - (lastTest.get('ntfy' + id) || 0) < 3000) throw fail(429, 'errSent');
+    lastTest.set('ntfy' + id, Date.now());
+    const he = body.lang === 'he';
+    try { await ntfySend(ntfyTopic(id), { title: 'Family Hub', message: he ? 'בדיקת התראות: זה עובד!' : 'Notification test: it works!', priority: 4, tags: ['white_check_mark'] }); return { ok: true }; }
+    catch (e) { return { ok: false, detail: ntfyErr(e) }; }
+  }
+  if (m === 'GET' && p === '/api/admin/ntfy') { needAdmin(req); const st = getSettings(); return { enabled: !!st._ntfyServer, server: st._ntfyServer || '', hasToken: !!st._ntfyToken, joined: ntfyJoined().size }; }
+  if (m === 'POST' && p === '/api/admin/ntfy') {
+    needAdmin(req); const st = getSettings();
+    let server; try { server = normNtfyUrl(body.server || 'https://ntfy.sh'); } catch { throw fail(400, 'errNtfyUrl'); }
+    if (server !== st._ntfyServer) setNtfyJoined(new Map()); // another server: everyone subscribes again
+    setSetting('_ntfyServer', server); if (typeof body.token === 'string' && body.token.trim()) setSetting('_ntfyToken', clean(body.token, 300));
+    ntfySecret(); broadcast('change'); return { ok: true };
+  }
+  if (m === 'DELETE' && p === '/api/admin/ntfy') {
+    needAdmin(req); db.prepare("DELETE FROM settings WHERE key IN ('_ntfyServer', '_ntfyToken', '_ntfyJoined')").run(); broadcast('change'); return { ok: true };
+  }
   if (m === 'POST' && p === '/api/dinner') {
     const now = Date.now();
     if (now - lastDinner < 5000) throw fail(429, 'errSent');
@@ -511,6 +562,15 @@ async function api(req, body, url) {
         else console.error('push failed', e.statusCode || e.message);
       }
     }));
+    if (ntfyServer()) { // phones that use ntfy; the sender is skipped
+      const L = LANG_TEXT.en;
+      await Promise.all([...ntfyJoined()].filter(([id]) => id !== Number(body.member_id)).map(async ([id, lang]) => {
+        const mem = db.prepare('SELECT 1 FROM members WHERE id = ?').get(id); if (!mem) return;
+        const LT = LANG_TEXT[lang] || L;
+        try { await ntfySend(ntfyTopic(id), { title: LT.title, message: (payload.name ? payload.name + ': ' : '') + LT.body, priority: 5, tags: ['fork_and_knife'] }); sent++; }
+        catch (e) { console.error('ntfy failed', ntfyErr(e)); }
+      }));
+    }
     return { ok: true, pushed: sent, live: clients.size };
   }
   throw fail(404, 'errNotFound');

@@ -156,8 +156,10 @@ async function callDinner() {
 function notifCard() {
   const supported = 'serviceWorker' in navigator && 'PushManager' in window && window.isSecureContext;
   if (supported && Notification.permission === 'granted') return null;
-  if (supported) return el('div', { class: 'banner' }, icon('bell'), el('div', { class: 't' }, t('notifOn')), el('button', { class: 'btn', onclick: () => registerPush(true) }, t('enable')));
-  return el('div', { class: 'banner' }, icon('bell'), el('div', { class: 't' }, t('notifNeedsHttps')));
+  if (localStorage['ntfy' + me] === '1') return null; // this person already uses ntfy
+  const setup = el('button', { class: 'btn ghost', onclick: () => { tab = 'diag'; render(); } }, t('ntSetup'));
+  const row = el('div', { style: 'flex-basis:100%;display:flex;gap:8px;flex-wrap:wrap' }, ...(supported ? [el('button', { class: 'btn', onclick: () => registerPush(true) }, t('enable'))] : []), setup);
+  return el('div', { class: 'banner', style: 'flex-wrap:wrap' }, icon('bell'), el('div', { class: 't', style: 'flex:1 1 0;min-width:0' }, t(supported ? 'notifOn' : 'notifNeedsHttps')), row);
 }
 function relDay(d) {
   const td = localISO(), tm = localISO(new Date(Date.now() + 864e5));
@@ -300,6 +302,8 @@ function renderSettings() {
       el('div', { style: 'margin-top:12px' }, addMemberForm(t('add'), false))),
     el('div', { class: 'sec' }, t('secHA')),
     haCard(),
+    el('div', { class: 'sec' }, t('ntTitle')),
+    ntfyAdminCard(),
     el('div', { class: 'sec' }, t('secFeeds')),
     feedsCard(),
     el('div', { class: 'sec' }, t('secSecurity')),
@@ -424,6 +428,52 @@ function feedsCard() {
   return box;
 }
 
+// ---- ntfy: notifications that do not need a trusted certificate ----
+function ntfyCard() {
+  const box = el('div', { class: 'card' }), msg = el('p', { class: 'muted', style: 'margin:10px 0 0' });
+  const head = () => [el('h2', {}, icon('bell'), t('ntTitle')), el('p', { class: 'muted' }, t('ntWhy'))];
+  const val = (label, v) => el('div', { class: 'item' }, el('div', { class: 't' }, el('small', {}, label), el('code', { style: 'font-size:14px;word-break:break-all;user-select:all' }, v)),
+    el('button', { class: 'btn ghost', onclick: async () => { try { await navigator.clipboard.writeText(v); toast(t('saved')); } catch {} } }, '⧉'));
+  const redraw = async () => {
+    let r; try { r = await (await fetch('/api/ntfy/me?member_id=' + me)).json(); } catch { r = {}; }
+    box.replaceChildren(...head());
+    if (!r.enabled) {
+      box.append(el('p', {}, t(S.isAdmin ? 'ntOffAdmin' : 'ntOffUser')));
+      if (S.isAdmin) box.append(el('button', { class: 'btn', onclick: async () => { await api('POST', '/api/admin/ntfy', { server: 'https://ntfy.sh' }); redraw(); } }, t('ntTurnOn')));
+      return;
+    }
+    if (r.joined) localStorage['ntfy' + me] = '1'; else localStorage.removeItem('ntfy' + me);
+    let link = null;
+    try { const u = new URL(r.server); if (u.protocol === 'https:' && (u.pathname === '/' || u.pathname === '')) link = el('a', { class: 'btn ghost block', style: 'display:block;text-align:center;margin:8px 0', href: 'ntfy://' + u.host + '/' + r.topic }, t('ntOpen')); } catch {}
+    box.append(el('p', {}, t('ntStep1'), ' ', el('a', { style: 'color:var(--accent)', href: 'https://play.google.com/store/apps/details?id=io.heckel.ntfy', target: '_blank', rel: 'noopener' }, 'Google Play')),
+      el('p', {}, t('ntStep2')), val(t('ntServer'), r.server), val(t('ntTopic'), r.topic), ...(link ? [link] : []),
+      el('p', {}, t('ntStep3')),
+      r.joined ? el('div', { class: 'banner', style: 'flex-wrap:wrap' }, icon('check'), el('div', { class: 't', style: 'flex:1 1 0;min-width:0' }, t('ntOn')), el('button', { class: 'btn ghost', style: 'flex-basis:100%', onclick: async () => { await api('POST', '/api/ntfy/join', { member_id: me, on: false }); redraw(); } }, t('ntOffMe')))
+        : el('button', { class: 'btn', onclick: async () => { await api('POST', '/api/ntfy/join', { member_id: me, lang: LANG }); redraw(); } }, t('ntJoined')),
+      el('p', {}, t('ntStep4')),
+      el('button', { class: 'btn ghost', onclick: async () => {
+        msg.textContent = '…';
+        const j = await fetch('/api/ntfy/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ member_id: me, lang: LANG }) }).then(x => x.json()).catch(() => ({}));
+        msg.textContent = j.ok ? t('ntTestOk') : j.key ? t(j.key) : t('ntTestFail', j.detail || '?');
+      } }, t('ntTest')), msg,
+      el('p', { class: 'muted' }, t('ntBattery')), el('p', { class: 'muted' }, t('ntBoth')));
+  };
+  box.append(...head()); redraw(); return box;
+}
+function ntfyAdminCard() {
+  const box = el('div', { class: 'card' }, el('p', { class: 'muted', style: 'margin:0 0 12px' }, t('ntAdminHelp')));
+  const srv = el('input', { placeholder: 'https://ntfy.sh', maxLength: 200, autocomplete: 'off', inputMode: 'url' });
+  const tok = el('input', { type: 'password', placeholder: t('ntToken'), maxLength: 300, autocomplete: 'off' });
+  const info = el('p', { class: 'muted', style: 'margin:10px 0 0' });
+  api('GET', '/api/admin/ntfy').then(c => {
+    srv.value = c.server || ''; if (c.hasToken) tok.placeholder = t('haTokKeep'); if (c.enabled) info.textContent = t('ntPeople', c.joined);
+    box.append(el('form', { onsubmit: async e => { e.preventDefault(); await api('POST', '/api/admin/ntfy', { server: srv.value.trim() || 'https://ntfy.sh', token: tok.value }); toast(t('ntSaved')); tok.value = ''; load(); } },
+      el('div', { class: 'addbar', style: 'margin:0 0 8px' }, srv), el('div', { class: 'addbar', style: 'margin:0' }, tok, el('button', { class: 'btn' }, t('save')))), info);
+    if (c.enabled) box.append(el('button', { class: 'btn ghost block', style: 'margin-top:10px', onclick: async () => { if (await ask(t('ntRemove'), t('ntAdminHelp'), t('ntRemove'), true)) { await api('DELETE', '/api/admin/ntfy'); await load(); } } }, t('ntRemove')));
+  }).catch(() => {});
+  return box;
+}
+
 // ---- Notification diagnostics ----
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
@@ -432,7 +482,8 @@ const explain = e => untrusted(e) ? t('hintUntrusted', location.host, location.p
 const isTailscale = h => /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(h);
 async function renderDiag() {
   const box = el('div', { class: 'card' }, el('h2', {}, icon('bell'), t('diagTitle')), el('p', { class: 'muted' }, t('loading')));
-  view.append(el('button', { class: 'btn ghost', style: 'margin-bottom:12px', onclick: () => { tab = 'home'; render(); } }, t('diagBack')), box);
+  view.append(el('button', { class: 'btn ghost', style: 'margin-bottom:12px', onclick: () => { tab = 'home'; render(); } }, t('diagBack')), ntfyCard(), box,
+    el('details', { class: 'card' }, el('summary', { style: 'cursor:pointer;font-weight:600' }, t('tsTitle')), el('div', { style: 'white-space:pre-line;margin-top:10px;word-break:break-word' }, t('tsSteps'))));
   const r = { addr: location.origin, https: location.protocol === 'https:', secure: window.isSecureContext, swSupported: 'serviceWorker' in navigator, pushSupported: 'PushManager' in window && 'Notification' in window };
   r.perm = 'Notification' in window ? Notification.permission : 'unsupported';
   let reg = null, sub = null;

@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: files
 name: Family Hub
-version: "1.2.3"
+version: "1.3.0"
 tagline: Shared calendar, tasks, shopping list and a "dinner is ready" button
 description: >-
   A small app for your household: a shared calendar, tasks, a shopping list and a one-tap "dinner is ready" alert that reaches every phone.
@@ -18,7 +18,7 @@ description: >-
 
   Family members pick their name without a password. Settings are for admins only (one owner, who can promote others), protected by their own code. Keep the Umbrel login on and do not expose the app to the internet. All data stays on your Umbrel. No accounts, no analytics.
 releaseNotes: >-
-  The Smart home tab now appears as soon as Home Assistant is connected, on every phone, without reloading. A successful "Test connection" saves the connection automatically. Lights and switches are now on/off switches you tap once.
+  New: notifications that work without a trusted certificate, using the free ntfy app (Settings > Notifications with ntfy, then Home > Set up notifications on each phone). Normal web notifications still work where HTTPS is trusted. Each person gets their own private topic and the sender is not notified. Not yet tried on a real phone.
 developer: Yoyo
 website: https://github.com/veisseryoyo/family-hub
 dependencies: []
