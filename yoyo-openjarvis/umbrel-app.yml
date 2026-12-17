@@ -2,7 +2,7 @@ manifestVersion: '2.0.0'
 id: 'yoyo-openjarvis'
 name: OpenJarvis
 category: ai
-version: '0.5.16'
+version: '0.5.17'
 tagline: Local voice and chat on your Umbrel
 description: >-
   Installs the local Jarvis services and adds a dashboard tile. Finish the

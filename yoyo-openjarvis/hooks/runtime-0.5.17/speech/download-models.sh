@@ -2,7 +2,7 @@
 # Downloads open speech model files only. No credentials or audio are sent.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-usage() { printf 'Usage: %s [--verify-only] [--voice default|british|ryan] [models-directory]\n' "${0##*/}"; }
+usage() { printf 'Usage: %s [--verify-only] [--voice default|british|ryan|joe] [models-directory]\n' "${0##*/}"; }
 verify_only=0
 case ${1-} in
   --help) usage; exit 0 ;;
@@ -14,7 +14,7 @@ if [ "${1-}" = '--voice' ]; then
   voice=$2
   shift 2
 fi
-case $voice in default|british|ryan) ;; *) usage >&2; exit 2 ;; esac
+case $voice in default|british|ryan|joe) ;; *) usage >&2; exit 2 ;; esac
 if [ "$#" -gt 1 ]; then usage >&2; exit 2; fi
 case ${1-} in --*) usage >&2; exit 2 ;; esac
 models=${1:-"$here/../models"}
@@ -66,6 +66,10 @@ case $voice in
  ryan)
   fetch en_US-ryan-medium.onnx abf4c274862564ed647ba0d2c47f8ee7c9b717d27bdad9219100eb310db4047a https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx
   fetch en_US-ryan-medium.onnx.json 44034c056cb15681b2ad494307c7f3f2e4499d1253c700c711fa0a4607ffe78d https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json
+  ;;
+ joe)
+  fetch en_US-joe-medium.onnx 58afce0321b8d9c46d7cdf9c16500cc55a793b4220212dba6b70fb788b3baf06 https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/joe/medium/en_US-joe-medium.onnx
+  fetch en_US-joe-medium.onnx.json 3d6d5410b3795cb1950595247ef8f06190719e6fdbfa3a2356d8ec368e1aad33 https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/joe/medium/en_US-joe-medium.onnx.json
   ;;
 esac
 

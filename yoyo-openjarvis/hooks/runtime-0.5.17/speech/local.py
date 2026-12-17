@@ -54,7 +54,7 @@ def main():
         if not text.strip() or len(text) > 1800:
             raise ValueError('Invalid speech text')
         name = os.environ.get('PIPER_MODEL_FILE', 'en_US-ljspeech-medium.onnx')
-        if name not in ('en_US-ljspeech-medium.onnx', 'en_GB-northern_english_male-medium.onnx', 'en_US-ryan-medium.onnx'):
+        if name not in ('en_US-ljspeech-medium.onnx', 'en_GB-northern_english_male-medium.onnx', 'en_US-ryan-medium.onnx', 'en_US-joe-medium.onnx'):
             raise ValueError('Invalid local Piper model')
         model = config / name
         if not model.is_file() or not Path(str(model)+'.json').is_file():

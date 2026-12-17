@@ -9,6 +9,7 @@ const voices=new Map([
  ['default',{file:'en_US-ljspeech-medium.onnx',label:'Default English'}],
  ['british',{file:'en_GB-northern_english_male-medium.onnx',label:'Northern English'}],
  ['ryan',{file:'en_US-ryan-medium.onnx',label:'Ryan (American English)'}],
+ ['joe',{file:'en_US-joe-medium.onnx',label:'Joe (American English)'}],
 ]);
 function speechError(message){return Object.assign(Error(message),{status:503,component:'speech'});}
 export function piperLengthScale(value){
@@ -19,7 +20,7 @@ export function piperLengthScale(value){
 export function localSpeech({python='python3',modelDir='/models',piperScale,piperVoice}={}){
  const lengthScale=piperLengthScale(piperScale);
  const voice=voices.get(piperVoice||'default');
- if(!voice)throw Error('Set PIPER_VOICE to default, british or ryan.');
+ if(!voice)throw Error('Set PIPER_VOICE to default, british, ryan or joe.');
  const speakFiles=[voice.file,`${voice.file}.json`];
  const filesReady=names=>names.every(name=>{
   const path=join(modelDir,name);
