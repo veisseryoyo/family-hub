@@ -63,6 +63,12 @@ function refresh(){
  version.textContent=version.hidden?'':`Home app version: ${cfg.version}`;
  const selectedModel=$('#selected-model');selectedModel.hidden=!ready();
  selectedModel.textContent=selectedModel.hidden?'':`Selected Ollama model: ${cfg.voiceModel}`;
+ const pace=$('#speech-pace'), scale=cfg?.speechLengthScale;
+ pace.hidden=!ready()||!hasPiper()||typeof scale!=='number'||!Number.isFinite(scale)||scale<1||scale>1.35;
+ pace.textContent=pace.hidden?'':`Piper pace: ${scale===1?'normal':`slower (${scale.toFixed(2)}× duration)`}`;
+ const voice=$('#speech-voice');voice.hidden=!ready()||!hasPiper()||typeof cfg?.speechVoice!=='string';
+ voice.textContent=voice.hidden?'':`Piper voice: ${cfg.speechVoice}`;
+ $('#household-mode').hidden=cfg?.lanGuest!==true;
  const fingerprint=$('#model-fingerprint');
  fingerprint.hidden=!canChat()||typeof cfg.localModelDigest!=='string'||!/^[a-f0-9]{64}$/.test(cfg.localModelDigest);
  fingerprint.textContent=fingerprint.hidden?'':`Installed model fingerprint: ${cfg.localModelDigest.slice(0,12)}`;

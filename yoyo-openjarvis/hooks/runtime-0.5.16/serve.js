@@ -14,8 +14,12 @@ import {checkLanCertificate} from './src/lan-certificate.js';
 import {randomBytes} from 'node:crypto';
 import release from './package.json' with {type:'json'};
 const e=process.env;
+const args=process.argv.slice(2), checkConfig=args.length===1&&args[0]==='--check-config';
+if(args.length&&!checkConfig)throw Error('Usage: node serve.js [--check-config]');
 const project=e.FIREBASE_PROJECT_ID?.trim()||'';
-const origin=new URL(e.APP_ORIGIN||'http://localhost:8196');
+let origin;
+try{origin=new URL(e.APP_ORIGIN||'http://localhost:8196');}
+catch{throw Error('Set APP_ORIGIN to a valid HTTPS origin or HTTP localhost.');}
 const requestedDomain=e.FIREBASE_AUTH_DOMAIN?.trim()||`${project}.firebaseapp.com`;
 const firebaseAppId=e.FIREBASE_APP_ID?.trim(),firebaseApiKey=e.FIREBASE_WEB_API_KEY?.trim();
 const firebaseConfigured=/^[a-z0-9][a-z0-9-]{2,60}$/.test(project)&&/^[a-z0-9][a-z0-9.-]+\.[a-z]{2,}$/i.test(requestedDomain)&&!!firebaseAppId&&!!firebaseApiKey;
@@ -32,17 +36,21 @@ if(Number(origin.port||(origin.protocol==='https:'?443:80))!==port)throw Error('
 const demo=e.JARVIS_DEMO==='1';
 const digest = x => createHash('sha256').update(x).digest();
 const lan = e.JARVIS_LAN==='1';
+if(e.LAN_HOUSEHOLD_GUEST&&!['0','1'].includes(e.LAN_HOUSEHOLD_GUEST))throw Error('Set LAN_HOUSEHOLD_GUEST to 0 (login on) or 1 (trusted household LAN only).');
+const guest=e.LAN_HOUSEHOLD_GUEST==='1';
+if(guest&&(!lan||demo||firebaseSettingsPresent))throw Error('Household guest access requires LAN HTTPS, no Firebase settings, and sample mode off.');
 const host=e.HOST||'127.0.0.1';
 const privateRanges=new BlockList();
 for (const [base,prefix] of [['10.0.0.0',8],['172.16.0.0',12],['192.168.0.0',16]]) privateRanges.addSubnet(base,prefix,'ipv4');
 let lanRange, lanHash, tls;
 if (lan) {
- if(origin.protocol!=='https:'||!isIPv4(host)||!privateRanges.check(host,'ipv4')||!e.LAN_CIDR||!e.LAN_USER||e.LAN_USER.includes(':')||!(e.LAN_PASSWORD?.length>=20)) throw Error('LAN profile requires HTTPS, a private IPv4 bind address, trusted LAN CIDR, username, and long password.');
+ if(origin.protocol!=='https:'||!isIPv4(host)||!privateRanges.check(host,'ipv4')||!e.LAN_CIDR||(!guest&&(!e.LAN_USER||e.LAN_USER.includes(':')||!(e.LAN_PASSWORD?.length>=20)))) throw Error('LAN profile requires HTTPS, a private IPv4 bind address, trusted LAN CIDR, username, and long password.');
  const [base,prefix,...rest]=e.LAN_CIDR.split('/');
  if(!isIPv4(base)||!/^\d{1,2}$/.test(prefix||'')||Number(prefix)<16||Number(prefix)>30||rest.length||!privateRanges.check(base,'ipv4')) throw Error('Set LAN_CIDR to your trusted private subnet, for example a /24.');
+ if(guest&&Number(prefix)<24)throw Error('Household guest access requires a trusted LAN subnet from /24 to /30.');
  lanRange=new BlockList();lanRange.addSubnet(base,Number(prefix),'ipv4');
  if(!lanRange.check(host,'ipv4'))throw Error('The bind address must be in LAN_CIDR.');
- lanHash=digest(`${e.LAN_USER}:${e.LAN_PASSWORD}`);
+ if(!guest)lanHash=digest(`${e.LAN_USER}:${e.LAN_PASSWORD}`);
  let cert,key;
  try{[cert,key]=await Promise.all([readFile(e.TLS_CERT_PATH||'/tls/fullchain.pem'),readFile(e.TLS_KEY_PATH||'/tls/privkey.pem')]);}
  catch{throw Error('Could not read both LAN TLS files. Check the mount and file permissions.');}
@@ -54,9 +62,9 @@ if(!lan&&origin.protocol!=='http:')throw Error('The loopback profile uses HTTP. 
 if(!lan&&host!=='127.0.0.1')throw Error('The loopback profile must bind only to 127.0.0.1.');
 const provider='ollama';
 const voiceModel=e.LOCAL_LLM_MODEL||DEFAULT_LOCAL_MODEL;
-const speech=localSpeech({python:e.LOCAL_SPEECH_PYTHON,modelDir:e.LOCAL_SPEECH_MODELS});
+const speech=localSpeech({python:e.LOCAL_SPEECH_PYTHON,modelDir:e.LOCAL_SPEECH_MODELS,piperScale:e.PIPER_LENGTH_SCALE,piperVoice:e.PIPER_VOICE});
 const voiceApi=makeLocalBrain({model:voiceModel,speech});
-const config={version:release.version,localMode:true,voiceAvailable:!demo,voiceModel,speechModel:'Piper (local)',firebase:firebaseConfigured&&!demo?{projectId:project,apiKey:firebaseApiKey,appId:firebaseAppId,authDomain}:null,firebaseStatus:!firebaseSettingsPresent?'not-configured':firebaseConfigured?'configured':'incomplete',provider,model:voiceModel,demo};
+const config={version:release.version,localMode:true,voiceAvailable:!demo,voiceModel,speechModel:'Piper (local)',speechVoice:speech.voiceLabel,speechLengthScale:speech.lengthScale,lanGuest:guest,firebase:firebaseConfigured&&!demo?{projectId:project,apiKey:firebaseApiKey,appId:firebaseAppId,authDomain}:null,firebaseStatus:!firebaseSettingsPresent?'not-configured':firebaseConfigured?'configured':'incomplete',provider,model:voiceModel,demo};
 let cached={}, until=0, verifyPending=null, active=false, lastStart=0,lastTranscribeStart=0;
 const speechSlots=new Map();
 const parsePart = s=>JSON.parse(Buffer.from(s,'base64url').toString('utf8'));
@@ -101,8 +109,9 @@ async function handler(req,res){
   const peer=req.socket.remoteAddress;
   if(!isIPv4(peer)||!lanRange.check(peer,'ipv4'))return send(403,{error:'This service is restricted to its home LAN.'});
  }
+ if(guest&&['forwarded','x-forwarded-for','x-forwarded-host','x-forwarded-proto','x-real-ip'].some(name=>Object.hasOwn(req.headers,name)))return send(403,{error:'Household guest access is for direct LAN connections only.'});
  if(req.headers.host!==origin.host) return send(421,{error:'Open the configured app URL.'});
- if(lan){
+ if(lan&&!guest){
   const basic=/^Basic ([A-Za-z0-9+/=]+)$/i.exec(req.headers.authorization||'');
   if(!basic||!timingSafeEqual(digest(Buffer.from(basic[1],'base64')),lanHash)){
    res.setHeader('WWW-Authenticate','Basic realm="OpenJarvis home", charset="UTF-8"');
@@ -118,7 +127,7 @@ async function handler(req,res){
   if(req.method==='POST'&&['/api/converse','/api/speak','/api/transcribe'].includes(req.url)){
    if(demo)return send(503,{error:'Local conversation is disabled in sample mode.'});
    if(req.headers.origin!==origin.origin||req.headers['content-type']!=='application/json')return send(403,{error:'Open the local app to request a reply.'});
-   const uid='host-authorized-local-chat';
+   const uid=guest?`household-peer:${req.socket.remoteAddress}`:'host-authorized-local-chat';
    let input;try{input=await body(req,req.url==='/api/speak'?4096:2_800_000);if(!input||typeof input!=='object'||Array.isArray(input))throw Error();}catch{return send(400,{error:'Invalid voice request or recording too large.'});}
    const signal=clientDisconnect(res);if(signal.aborted)return;
    for(const [id,x] of speechSlots)if(x.until<=Date.now())speechSlots.delete(id);
@@ -189,5 +198,14 @@ async function handler(req,res){
  }catch{return send(500,{error:'Server could not complete this request.'});}
 }
 const limits={requestTimeout:30000,headersTimeout:10000};
-const server=lan?createHttpsServer({...limits,...tls},handler):createServer(limits,handler);
-server.listen(port,host,()=>console.log(`OpenJarvis API Edition: ${origin.origin}${demo?' (sample workspace)':''}`));
+if(checkConfig){
+ console.log(`OpenJarvis ${release.version}: ${lan?(guest?'household guest LAN HTTPS':'authenticated LAN HTTPS'):'desktop loopback HTTP'} settings valid${demo?' (sample mode)':''}.`);
+ if(lan)console.log('LAN certificate and key match the configured origin.');
+ console.log(`Selected Ollama model: ${voiceModel}. Ollama was not contacted.`);
+ console.log(`Speech files: Whisper ${speech.canTranscribe()?'readable':'not ready'}; Piper ${speech.canSpeak()?'readable':'not ready'}.`);
+ console.log(`Piper pace: ${speech.lengthScale===1?'normal':`${speech.lengthScale.toFixed(2)}× duration`}.`);
+ console.log('No server started. This does not test port availability, phone trust, network access or a real reply.');
+}else{
+ const server=lan?createHttpsServer({...limits,...tls},handler):createServer(limits,handler);
+ server.listen(port,host,()=>console.log(`OpenJarvis API Edition: ${origin.origin}${demo?' (sample workspace)':''}`));
+}

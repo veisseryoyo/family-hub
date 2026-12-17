@@ -2,12 +2,19 @@
 # Downloads open speech model files only. No credentials or audio are sent.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-usage() { printf 'Usage: %s [--verify-only] [models-directory]\n' "${0##*/}"; }
+usage() { printf 'Usage: %s [--verify-only] [--voice default|british|ryan] [models-directory]\n' "${0##*/}"; }
 verify_only=0
 case ${1-} in
   --help) usage; exit 0 ;;
   --verify-only) verify_only=1; shift ;;
 esac
+voice=default
+if [ "${1-}" = '--voice' ]; then
+  if [ "$#" -lt 2 ]; then usage >&2; exit 2; fi
+  voice=$2
+  shift 2
+fi
+case $voice in default|british|ryan) ;; *) usage >&2; exit 2 ;; esac
 if [ "$#" -gt 1 ]; then usage >&2; exit 2; fi
 case ${1-} in --*) usage >&2; exit 2 ;; esac
 models=${1:-"$here/../models"}
@@ -47,7 +54,19 @@ fetch() {
   trap - EXIT HUP INT TERM
 }
 fetch ggml-tiny.en.bin 921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en.bin
-fetch en_US-ljspeech-medium.onnx 6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22 https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx
-fetch en_US-ljspeech-medium.onnx.json 141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860 https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx.json
+case $voice in
+ default)
+  fetch en_US-ljspeech-medium.onnx 6f52a751e2349abe7a76735eb09dc1875298c77ea2342ffd2fef79ff81b87f22 https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx
+  fetch en_US-ljspeech-medium.onnx.json 141d612cc0a95ed7efc1ca936b845c2364967f2e9217c5dbfcf69fc4d6c65860 https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ljspeech/medium/en_US-ljspeech-medium.onnx.json
+  ;;
+ british)
+  fetch en_GB-northern_english_male-medium.onnx 57a219ae8e638873db7d18893304be5069c42868f392bb95c3ff17f0690d0689 https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx
+  fetch en_GB-northern_english_male-medium.onnx.json 69557ed3d974463453e9b0c09dd99a7ed0e52b8b87b64b357dbeeb2540a97d47 https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_GB/northern_english_male/medium/en_GB-northern_english_male-medium.onnx.json
+  ;;
+ ryan)
+  fetch en_US-ryan-medium.onnx abf4c274862564ed647ba0d2c47f8ee7c9b717d27bdad9219100eb310db4047a https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx
+  fetch en_US-ryan-medium.onnx.json 44034c056cb15681b2ad494307c7f3f2e4499d1253c700c711fa0a4607ffe78d https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json
+  ;;
+esac
 
 if [ "$failed" != 0 ]; then exit 1; fi

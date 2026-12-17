@@ -13,7 +13,7 @@ services:
     volumes:
       - ${APP_DATA_DIR}/data/launcher:/launcher-config:ro
   jarvis:
-    build: ${APP_DATA_DIR}/runtime
+    build: ${APP_DATA_DIR}/hooks/runtime-0.5.16
     init: true
     restart: on-failure
     network_mode: host
