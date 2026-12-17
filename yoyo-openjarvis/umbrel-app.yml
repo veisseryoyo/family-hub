@@ -1,0 +1,22 @@
+manifestVersion: '2.0.0'
+id: 'yoyo-openjarvis'
+name: OpenJarvis
+category: ai
+version: '0.5.10'
+tagline: Local voice and chat on your Umbrel
+description: >-
+  Installs the local Jarvis services and adds a dashboard tile. Finish the
+  private LAN HTTPS, speech files and local model setup before using voice.
+  The tile opens a separate browser tab. No cloud chat or Google account is
+  needed. This package has not been installed on umbrelOS yet.
+requiresHttps: true
+port: 8197
+path: ''
+storage:
+  dataRoot: data
+dependencies: []
+icon: https://raw.githubusercontent.com/veisseryoyo/openjarvis-voice/92f80ea112a17cdac5e23cac2bc6ccf1abb41cdc/public/icon-192.png
+gallery: []
+website: https://open-jarvis.github.io/OpenJarvis/
+support: https://github.com/veisseryoyo/openjarvis-voice
+repo: https://github.com/veisseryoyo/openjarvis-voice

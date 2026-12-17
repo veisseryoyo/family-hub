@@ -1,0 +1,21 @@
+{
+  "name": "openjarvis-api-edition",
+  "version": "0.5.10",
+  "private": true,
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "build": "esbuild src/app.js --bundle --platform=browser --format=esm --minify --legal-comments=linked --outfile=public/app.js",
+    "start": "node serve.js"
+  },
+  "dependencies": {
+    "firebase": "13.5.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  }
+}

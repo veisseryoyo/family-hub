@@ -1,0 +1,14 @@
+node_modules
+.git
+.env
+public/app.js*
+tests
+
+.env.lan
+tls
+
+models
+
+.speech-venv
+
+lab/
