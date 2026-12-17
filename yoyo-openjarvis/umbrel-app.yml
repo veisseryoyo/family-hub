@@ -15,7 +15,7 @@ path: ''
 storage:
   dataRoot: data
 dependencies: []
-icon: https://raw.githubusercontent.com/veisseryoyo/openjarvis-voice/92f80ea112a17cdac5e23cac2bc6ccf1abb41cdc/public/icon-192.png
+icon: https://raw.githubusercontent.com/veisseryoyo/family-hub/main/yoyo-openjarvis/icon.png
 gallery: []
 website: https://open-jarvis.github.io/OpenJarvis/
 support: https://github.com/veisseryoyo/openjarvis-voice
