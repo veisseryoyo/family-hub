@@ -1,6 +1,6 @@
 # OpenJarvis Groq for Umbrel
 
-This tile is separate from OpenJarvis Voice. It runs the Jarvis voice console without installing Ollama or downloading a local model. The prebuilt image uses its own `openjarvis-groq-*` tag, separate from Family Hub and Voice.
+This tile is separate from OpenJarvis Voice. It runs the original OpenJarvis web interface with voice controls without installing Ollama or downloading a local model. The prebuilt image uses its own `openjarvis-groq-*` tag, separate from Family Hub and Voice.
 
 1. Open OpenJarvis Groq from the Umbrel dashboard over trusted HTTPS. Keep Umbrel app login on.
 2. The Groq account owner opens **Settings** and selects **Verify & save** with their own key. Do not put the key in this repository, in chat, or in the Compose file.

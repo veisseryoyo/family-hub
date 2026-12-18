@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.2.0
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.3.0
     steps:
       - name: Fetch the pinned OpenJarvis source
         env:
-          SOURCE: e21ae19d479cb2bcc2d02f21873baedba0b6bd62
+          SOURCE: 88b377debdfefabc8a4aab491ce08cee31b91d3d
         run: |
           set -eu
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \

@@ -2,15 +2,15 @@ manifestVersion: '2.0.0'
 id: 'yoyo-openjarvis-groq'
 name: OpenJarvis Groq
 category: ai
-version: '0.2.0'
+version: '0.3.0'
 tagline: Talk to Jarvis with Groq, keep notes on Umbrel
-summary: A voice-first Jarvis console with a Groq connection and server-side notes.
+summary: The original OpenJarvis interface with Groq voice calls and server-side notes.
 description: >-
-  Talk with Jarvis in an Umbrel-hosted voice console. The Groq account owner
+  Talk with Jarvis in the original OpenJarvis interface on Umbrel. The Groq account owner
   adds their own key in Settings over HTTPS. Voice and chat use Groq. Save and
   manage memory notes on Umbrel. This app is separate from OpenJarvis Voice
   and does not install any local model.
-releaseNotes: Adds the call-style Jarvis console, speech input and output, and Umbrel-side memory with recall and forget controls.
+releaseNotes: Keeps the original OpenJarvis interface and adds call-style voice and Umbrel-side memory with recall and forget controls.
 requiresHttps: true
 port: 8198
 path: ''
