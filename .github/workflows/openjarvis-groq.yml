@@ -1,4 +1,4 @@
-name: OpenJarvis Groq package
+name: OpenJarvis Umbrel package
 on:
   push:
     branches: [openjarvis-groq-staging]
@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.4.0
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.5.0
     steps:
       - name: Fetch the pinned OpenJarvis source
         env:
-          SOURCE: b262864af78d4a57686d8a627659dde1eb917cd4
+          SOURCE: 3b8cb66f630893f3d91d48917440c9c4d9a90559
         run: |
           set -eu
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
@@ -27,7 +27,7 @@ jobs:
             "https://codeload.github.com/veisseryoyo/OpenJarvis/tar.gz/$SOURCE" \
             --output "$RUNNER_TEMP/openjarvis-src.tar.gz"
           tar xzf "$RUNNER_TEMP/openjarvis-src.tar.gz" --strip-components=1
-      - name: Build and test a fresh install without a Groq key
+      - name: Build and test a fresh install without provider keys
         run: |
           set -eu
           docker build -f deploy/umbrel/Dockerfile -t oj-groq-smoke .
@@ -39,7 +39,8 @@ jobs:
           trap 'docker logs oj-groq-smoke; docker rm -f oj-groq-smoke; docker volume rm oj-groq-smoke-data' EXIT
           curl -fSs --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:18080/health | jq -e '.status == "ok"'
           curl -fSs http://127.0.0.1:18080/ | grep -q 'id="root"'
-          curl -fSs http://127.0.0.1:18080/api/groq/settings | jq -e '.configured == false'
+          curl -fSs http://127.0.0.1:18080/api/ai/settings | jq -e '.configured == false'
+          curl -fSs http://127.0.0.1:18080/api/voice/fish | jq -e '.enabled == false and .voice_id == ""'
           curl -fSs http://127.0.0.1:18080/v1/models | jq -e '.data == []'
           curl -fSs http://127.0.0.1:18080/api/memory | jq -e '.notes == []'
           curl -fSs http://127.0.0.1:18080/api/home/settings | jq -e '.connected == false and .approved == []'
@@ -73,7 +74,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ env.IMAGE }}
-          labels: org.opencontainers.image.title=OpenJarvis Groq for Umbrel
+          labels: org.opencontainers.image.title=OpenJarvis for Umbrel
       - name: Record the immutable candidate digest
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
