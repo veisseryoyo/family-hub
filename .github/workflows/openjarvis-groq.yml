@@ -17,11 +17,16 @@ jobs:
     env:
       IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.1.0
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-        with:
-          repository: veisseryoyo/OpenJarvis
-          ref: 5f40a44daa233126b13b4dc7493d428848c335d8
-          persist-credentials: false
+      - name: Fetch the pinned OpenJarvis source
+        env:
+          SOURCE: 5f40a44daa233126b13b4dc7493d428848c335d8
+        run: |
+          set -eu
+          curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
+            --connect-timeout 10 --max-time 90 \
+            "https://codeload.github.com/veisseryoyo/OpenJarvis/tar.gz/$SOURCE" \
+            --output "$RUNNER_TEMP/openjarvis-src.tar.gz"
+          tar xzf "$RUNNER_TEMP/openjarvis-src.tar.gz" --strip-components=1
       - name: Build and test a fresh install without a Groq key
         run: |
           set -eu
