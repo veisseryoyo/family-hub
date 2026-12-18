@@ -1,25 +1,25 @@
 name: OpenJarvis Umbrel package
 on:
   push:
-    branches: [openjarvis-groq-staging]
+    branches: [openjarvis-v060-staging]
     paths: ['.github/workflows/openjarvis-groq.yml']
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
 concurrency:
-  group: openjarvis-groq-package
+  group: openjarvis-v060-package
   cancel-in-progress: false
 jobs:
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.5.0
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.0
     steps:
       - name: Fetch the pinned OpenJarvis source
         env:
-          SOURCE: 3b8cb66f630893f3d91d48917440c9c4d9a90559
+          SOURCE: 8f87c7e95e1c0f5bc8344a18e2f5e185a6d65eee
         run: |
           set -eu
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
@@ -53,9 +53,23 @@ jobs:
             -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
             -H 'Content-Type: application/json' -d '{"text":"CI memory persistence check"}' \
             | jq -e '.id > 0'
+          curl -fSs http://127.0.0.1:18080/api/chat-memory/backend | jq -e '.firebase == null'
+          curl -fSs -X POST http://127.0.0.1:18080/api/chat-memory/list \
+            -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
+            | jq -e '.chats == []'
+          curl -fSs -X PUT http://127.0.0.1:18080/api/chat-memory/ci-chat-060 \
+            -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
+            -H 'Content-Type: application/json' \
+            -d '{"title":"CI chat","pins":["Persistence check"],"revision":0,"messages":null}' \
+            | jq -e '.revision == 1 and .messages == null and .pins[0] == "Persistence check"'
           docker restart oj-groq-smoke
           curl -fSs --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:18080/api/memory \
             | jq -e '.notes[0].text == "CI memory persistence check"'
+          curl -fSs -X POST http://127.0.0.1:18080/api/chat-memory/read/ci-chat-060 \
+            -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
+            | jq -e '.revision == 1 and .messages == null and .pins[0] == "Persistence check"'
+          curl -fSs -X DELETE http://127.0.0.1:18080/api/chat-memory/ci-chat-060/1 \
+            -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1'
           test "$(curl -sS -o "$RUNNER_TEMP/no-key.json" -w '%{http_code}' -X POST \
             -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
             http://127.0.0.1:18080/api/voice/transcribe)" = 409
