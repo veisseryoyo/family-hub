@@ -1,0 +1,59 @@
+name: OpenJarvis Groq package
+on:
+  push:
+    branches: [openjarvis-groq-staging]
+    paths: ['.github/workflows/openjarvis-groq.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency:
+  group: openjarvis-groq-package
+  cancel-in-progress: false
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.1.0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: veisseryoyo/OpenJarvis
+          ref: 5f40a44daa233126b13b4dc7493d428848c335d8
+          persist-credentials: false
+      - name: Build and test a fresh install without a Groq key
+        run: |
+          set -eu
+          docker build -f deploy/umbrel/Dockerfile -t oj-groq-smoke .
+          docker volume create oj-groq-smoke-data
+          docker run -d --name oj-groq-smoke --read-only --cap-drop ALL \
+            --security-opt no-new-privileges --memory 256m \
+            -v oj-groq-smoke-data:/var/lib/openjarvis \
+            -p 127.0.0.1:18080:8080 oj-groq-smoke
+          trap 'docker logs oj-groq-smoke; docker rm -f oj-groq-smoke; docker volume rm oj-groq-smoke-data' EXIT
+          curl -fSs --retry 12 --retry-connrefused --retry-delay 1 http://127.0.0.1:18080/health | jq -e '.status == "ok"'
+          curl -fSs http://127.0.0.1:18080/ | grep -q 'id="root"'
+          curl -fSs http://127.0.0.1:18080/api/groq/settings | jq -e '.configured == false'
+          curl -fSs http://127.0.0.1:18080/v1/models | jq -e '.data == []'
+          docker exec oj-groq-smoke python -c 'import os; assert os.getuid() == 10001; assert os.access("/var/lib/openjarvis", os.W_OK)'
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        id: publish
+        with:
+          context: .
+          file: deploy/umbrel/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}
+          labels: org.opencontainers.image.title=OpenJarvis Groq for Umbrel
+      - name: Record the immutable candidate digest
+        env:
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: printf 'Candidate image: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
