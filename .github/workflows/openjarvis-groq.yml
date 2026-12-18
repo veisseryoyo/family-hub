@@ -56,4 +56,5 @@ jobs:
       - name: Record the immutable candidate digest
         env:
           DIGEST: ${{ steps.publish.outputs.digest }}
-        run: printf 'Candidate image: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          printf 'Candidate image: `%s@%s`\n' "$IMAGE" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
