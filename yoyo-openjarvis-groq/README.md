@@ -8,3 +8,7 @@ This tile is separate from OpenJarvis Voice. It runs the original OpenJarvis web
 4. **Memory** lets you save and forget notes on Umbrel. Recall is off when the app opens. The `groq_settings` Docker volume stores the key and notes; keep it private. Recordings and session transcripts are not saved by the app.
 
 Keep the app on the home network. Do not disable Umbrel app authentication, forward ports, or add public tunnels. The icon is from the OpenJarvis project; its source license is included.
+
+## Optional Home Assistant
+
+Open **Settings → Home Assistant**. Use a local Home Assistant URL and a long-lived token for a dedicated, local-only non-admin HA user. The token itself is not entity-scoped. OpenJarvis shows and controls only individual lights you specifically approve, with a click to confirm every on/off command. The app runs device matching and control locally; voice audio, including spoken device names, goes to Groq for transcription. The token and full device list never go to Groq. No discovery scan runs, and no lights change just by connecting.

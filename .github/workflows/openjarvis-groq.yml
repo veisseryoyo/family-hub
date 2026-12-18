@@ -15,11 +15,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.3.0
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.4.0
     steps:
       - name: Fetch the pinned OpenJarvis source
         env:
-          SOURCE: 88b377debdfefabc8a4aab491ce08cee31b91d3d
+          SOURCE: b262864af78d4a57686d8a627659dde1eb917cd4
         run: |
           set -eu
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
@@ -42,6 +42,11 @@ jobs:
           curl -fSs http://127.0.0.1:18080/api/groq/settings | jq -e '.configured == false'
           curl -fSs http://127.0.0.1:18080/v1/models | jq -e '.data == []'
           curl -fSs http://127.0.0.1:18080/api/memory | jq -e '.notes == []'
+          curl -fSs http://127.0.0.1:18080/api/home/settings | jq -e '.connected == false and .approved == []'
+          curl -fSs -X POST http://127.0.0.1:18080/api/home/prepare \
+            -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
+            -H 'Content-Type: application/json' -d '{"text":"turn on kitchen lamp"}' \
+            | jq -e '.matched == true and (has("proposal") | not)'
           docker exec oj-groq-smoke python -c 'import os; assert os.getuid() == 10001; assert os.access("/var/lib/openjarvis", os.W_OK)'
           curl -fSs -X POST http://127.0.0.1:18080/api/memory \
             -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
