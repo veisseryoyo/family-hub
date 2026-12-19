@@ -1,25 +1,25 @@
 name: OpenJarvis Umbrel package
 on:
   push:
-    branches: [openjarvis-v061-staging]
+    branches: [openjarvis-v062-staging]
     paths: ['.github/workflows/openjarvis-groq.yml']
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
 concurrency:
-  group: openjarvis-v061-package
+  group: openjarvis-v062-package
   cancel-in-progress: false
 jobs:
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.1
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.2
     steps:
       - name: Fetch the pinned OpenJarvis source
         env:
-          SOURCE: 6536a4cd30cb6462e373fdbeca8391d20335c284
+          SOURCE: 975e7882b12f28fa6da3d2b570bba579472b240c
         run: |
           set -eu
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
@@ -73,9 +73,9 @@ jobs:
           test "$(curl -sS -o "$RUNNER_TEMP/no-key.json" -w '%{http_code}' -X POST \
             -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
             http://127.0.0.1:18080/api/voice/transcribe)" = 409
-      - name: Verify a 0.6.0 volume keeps its Firebase configuration after replacing the image
+      - name: Verify a 0.6.1 volume keeps its Firebase configuration after replacing the image
         env:
-          PRIOR: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.0@sha256:c70bb599e5578dc9a45874078205aee26cec8c78fdf4d487a844a4bed8ea0656
+          PRIOR: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.1@sha256:a062be2143c1ed7a9876d0f591a5b7b479c7b455bd6c0e1f57089de13ef3d688
           BASE: http://127.0.0.1:18081
           WEB_ORIGIN: https://127.0.0.1:18081
         run: |
