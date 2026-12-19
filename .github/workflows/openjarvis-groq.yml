@@ -1,25 +1,25 @@
 name: OpenJarvis Umbrel package
 on:
   push:
-    branches: [openjarvis-v060-staging]
+    branches: [openjarvis-v061-staging]
     paths: ['.github/workflows/openjarvis-groq.yml']
   workflow_dispatch:
 permissions:
   contents: read
   packages: write
 concurrency:
-  group: openjarvis-v060-package
+  group: openjarvis-v061-package
   cancel-in-progress: false
 jobs:
   package:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.0
+      IMAGE: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.1
     steps:
       - name: Fetch the pinned OpenJarvis source
         env:
-          SOURCE: 8f87c7e95e1c0f5bc8344a18e2f5e185a6d65eee
+          SOURCE: 6536a4cd30cb6462e373fdbeca8391d20335c284
         run: |
           set -eu
           curl --fail --silent --show-error --location --retry 4 --retry-all-errors \
@@ -73,6 +73,35 @@ jobs:
           test "$(curl -sS -o "$RUNNER_TEMP/no-key.json" -w '%{http_code}' -X POST \
             -H 'Origin: https://127.0.0.1:18080' -H 'X-OpenJarvis-Settings: 1' \
             http://127.0.0.1:18080/api/voice/transcribe)" = 409
+      - name: Verify a 0.6.0 volume keeps its Firebase configuration after replacing the image
+        env:
+          PRIOR: ghcr.io/veisseryoyo/family-hub:openjarvis-groq-0.6.0@sha256:c70bb599e5578dc9a45874078205aee26cec8c78fdf4d487a844a4bed8ea0656
+          BASE: http://127.0.0.1:18081
+          WEB_ORIGIN: https://127.0.0.1:18081
+        run: |
+          set -eu
+          docker pull "$PRIOR"
+          docker volume create oj-volume-upgrade
+          trap 'docker logs oj-volume-old || true; docker logs oj-volume-new || true; docker rm -f oj-volume-old oj-volume-new || true; docker volume rm oj-volume-upgrade' EXIT
+          docker run -d --name oj-volume-old --read-only --cap-drop ALL \
+            -v oj-volume-upgrade:/var/lib/openjarvis -p 127.0.0.1:18081:8080 "$PRIOR"
+          curl -fSs --retry 12 --retry-all-errors --retry-delay 1 "$BASE/health" | jq -e '.status == "ok"'
+          curl -fSs -X POST "$BASE/api/memory" \
+            -H "Origin: $WEB_ORIGIN" -H 'X-OpenJarvis-Settings: 1' \
+            -H 'Content-Type: application/json' -d '{"text":"Retain this harmless pre-upgrade note"}' | jq -e '.id > 0'
+          curl -fSs -X PUT "$BASE/api/chat-memory/backend" \
+            -H "Origin: $WEB_ORIGIN" -H 'X-OpenJarvis-Settings: 1' \
+            -H 'Content-Type: application/json' \
+            -d '{"projectId":"openjarvis-upgrade-ci","apiKey":"AIzaqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq","appId":"1:1234567890:web:abcdef123"}' \
+            | jq -S '.firebase' > "$RUNNER_TEMP/old-firebase.json"
+          jq -e '.projectId == "openjarvis-upgrade-ci"' "$RUNNER_TEMP/old-firebase.json"
+          docker stop --time 3 oj-volume-old
+          docker run -d --name oj-volume-new --read-only --cap-drop ALL \
+            -v oj-volume-upgrade:/var/lib/openjarvis -p 127.0.0.1:18081:8080 oj-groq-smoke
+          curl -fSs --retry 12 --retry-all-errors --retry-delay 1 "$BASE/health" | jq -e '.status == "ok"'
+          curl -fSs "$BASE/api/chat-memory/backend" | jq -S '.firebase' > "$RUNNER_TEMP/new-firebase.json"
+          diff -u "$RUNNER_TEMP/old-firebase.json" "$RUNNER_TEMP/new-firebase.json"
+          curl -fSs "$BASE/api/memory" | jq -e '.notes[0].text == "Retain this harmless pre-upgrade note"'
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
